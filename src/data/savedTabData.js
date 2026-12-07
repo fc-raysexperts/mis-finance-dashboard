@@ -83,8 +83,29 @@ export function addParkToNpdMemo(periodQuery, park, data) {
   npdMemo.set(periodQuery, { ...memo, parks: { ...memo.parks, [park]: data }, missing: memo.missing.filter((p) => p !== park), at: Date.now() });
 }
 
+// ── Financial Metrics (collections from invoices, balance-sheet position) ────────────────────────
+// One read of the saved copy: { invoices: { FY27: {byMonth, asOf, savedAt}, ... }, balance: { snapshots: { 'YYYY-MM-DD': {...} } } }
+let fmMemo = null; // { invoices, balance, connected, at }
+
+export const getFmMemo = () => fmMemo;
+
+export function loadFmSaved() {
+  return once('fm', async () => {
+    const d = await getJson('/api/liveMetrics?mode=peek');
+    fmMemo = {
+      invoices: d.invoices || {},
+      pl: d.pl || {},                       // full-year profit & loss of the finished years, from Zoho
+      balance: d.balance && d.balance.snapshots ? d.balance : { snapshots: {}, updatedAt: null },
+      connected: d.connected !== false,
+      at: Date.now(),
+    };
+    return fmMemo;
+  });
+}
+
 // Called once from App.jsx right after the P&L figures are showing.
 export function prefetchSavedTabs() {
   loadObSaved().catch(() => { /* the tab itself will try again when opened */ });
   loadNpdSaved('period=total').catch(() => { /* same */ });
+  loadFmSaved().catch(() => { /* same */ });
 }

@@ -138,9 +138,11 @@ export default function App() {
     ? 'Download Comparisons Sheet'
     : `Download ${fyLabel} Sheet`;
 
-  // The FY selector, Download and Refresh only mean something on the P&L views and on Financial Metrics.
+  // The FY selector means something on the P&L views and on Financial Metrics. Download (the P&L sheet) and Refresh
+  // (re-reads the P&L months) belong to the P&L tab only; Financial Metrics is read from the saved nightly copy.
   // Every other tab either has its own refresh/edit buttons or is not about a financial year.
   const showFyControls = curTab === PL_TAB || curTab === FINANCIAL_METRICS_TAB;
+  const showSheetControls = curTab === PL_TAB;
 
   return (
     <div className="app">
@@ -160,13 +162,15 @@ export default function App() {
                   onClick={() => setCurFY(f.id)}>{f.label}</button>
               ))}
             </div>
-            <button className="download-btn" onClick={handleDownload}>
-              ⬇ {downloadLabel}
-            </button>
-            <button className={`refresh-btn${loading ? ' loading' : ''}`}
-              onClick={doRefresh} disabled={loading}>
-              <span className="refresh-icon">↻</span>{refreshLabel}
-            </button>
+            {showSheetControls && <>
+              <button className="download-btn" onClick={handleDownload}>
+                ⬇ {downloadLabel}
+              </button>
+              <button className={`refresh-btn${loading ? ' loading' : ''}`}
+                onClick={doRefresh} disabled={loading}>
+                <span className="refresh-icon">↻</span>{refreshLabel}
+              </button>
+            </>}
           </div>}
           <div className="header-right">
             <span className="dev-credit-name">Finance Control Team</span>

@@ -323,9 +323,10 @@ export function buildIndicators(inv, ytd27, monthsReported) {
   const liveRev = num(ytd27?.totalRev);
   const liveEbitdaPct = liveRev > 0 ? (num(ytd27.ebitda) / liveRev) * 100 : null;
   const livePbtPct = liveRev > 0 ? (num(ytd27.pbt) / liveRev) * 100 : null;
+  const gy = cg.fy || 'FY26', gyPrev = `FY${Number(String(gy).slice(2)) - 1}`;   // the finished year the glance figures are for
   out.MI2 = [
-    { label: 'EBITDA margin, FY26 vs FY25', value: `${p1(cg.ebitdaMargin)} vs ${p1(cg.ebitdaMarginPrior)}`, tone: num(cg.ebitdaMargin) >= num(cg.ebitdaMarginPrior) ? 'good' : 'warn' },
-    { label: 'PBT margin, FY26 vs FY25', value: `${p1(cg.pbtMargin)} vs ${p1(cg.pbtMarginPrior)}`, tone: num(cg.pbtMargin) >= num(cg.pbtMarginPrior) ? 'good' : 'warn' },
+    { label: `EBITDA margin, ${gy} vs ${gyPrev}`, value: `${p1(cg.ebitdaMargin)} vs ${p1(cg.ebitdaMarginPrior)}`, tone: num(cg.ebitdaMargin) >= num(cg.ebitdaMarginPrior) ? 'good' : 'warn' },
+    { label: `PBT margin, ${gy} vs ${gyPrev}`, value: `${p1(cg.pbtMargin)} vs ${p1(cg.pbtMarginPrior)}`, tone: num(cg.pbtMargin) >= num(cg.pbtMarginPrior) ? 'good' : 'warn' },
     { label: 'EBITDA margin, FY27 so far (live)', value: liveRev > 0 ? p1(liveEbitdaPct) : WAITING, tone: 'info' },
     { label: 'PBT margin, FY27 so far (live)', value: liveRev > 0 ? p1(livePbtPct) : WAITING, tone: 'info' },
   ];

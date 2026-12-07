@@ -1,7 +1,8 @@
 # Scheduled data refresh for the MIS dashboard (replaces the old Vercel cron jobs).
 #
 #   01:17 AM IST  (19:47 UTC, previous day)  NIGHTLY JOB - one job that runs, in this order and one after another:
-#                 P&L  ->  Order Book (recent invoices only)  ->  NPD (new and last-60-days bills only)
+#                 P&L  ->  Financial Metrics (invoices + balance sheets, a few Zoho calls)  ->  Order Book (recent invoices only)
+#                 ->  NPD (new and last-60-days bills only)
 #   03:17 AM IST  (21:47 UTC, previous day)  SECOND CHANCE - the same three, but each only redoes what is NOT already
 #                 done tonight. If the nightly job went well it finds nothing to do and ends in about a minute.
 #   22:00 IST on days 8-14:   Order Book full re-read - acts only on the Saturday, i.e. the 2nd Saturday
@@ -16,9 +17,10 @@
 #   APP_URL      your live dashboard address, e.g. https://your-dashboard.vercel.app
 #   CRON_SECRET  the same value as CRON_SECRET in the Vercel project's environment variables
 # To run something by hand: Actions tab -> "Scheduled data refresh" -> Run workflow, then pick:
-#   all         P&L, Order Book, NPD (what the nightly job does)
+#   all         P&L, Financial Metrics, Order Book, NPD (what the nightly job does)
 #   retry       the second-chance pass
 #   first-fill  P&L, then a FULL Order Book and a FULL NPD read - use this once after the first deploy
+#   fm / fm-full   Financial Metrics only (fm-full reads every saved balance sheet and year again)
 #   pl / ob / npd / ob-monthly / npd-monthly   one part only (the two monthly ones always run when picked by hand)
 #
 # Failure e-mails go to whoever last edited the cron lines below.
@@ -34,10 +36,10 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: 'What to refresh now. all = P&L, Order Book, NPD. retry = second-chance pass. first-fill = P&L + FULL Order Book + FULL NPD (use once after the first deploy).'
+        description: 'What to refresh now. all = P&L, Financial Metrics, Order Book, NPD. retry = second-chance pass. first-fill = P&L + FULL Order Book + FULL NPD (use once after the first deploy).'
         type: choice
         default: all
-        options: [all, retry, first-fill, pl, ob, npd, ob-monthly, npd-monthly]
+        options: [all, retry, first-fill, pl, fm, fm-full, ob, npd, ob-monthly, npd-monthly]
 
 permissions:
   contents: read
@@ -60,15 +62,15 @@ jobs:
         run: |
           if [ "$EVENT" = "workflow_dispatch" ]; then
             case "$CHOSEN" in
-              all)        P="pl ob npd" ;;
-              retry)      P="pl-retry ob-retry npd-retry" ;;
-              first-fill) P="pl ob-monthly npd-monthly" ;;
+              all)        P="pl fm ob npd" ;;
+              retry)      P="pl-retry fm ob-retry npd-retry" ;;
+              first-fill) P="pl fm-full ob-monthly npd-monthly" ;;
               *)          P="$CHOSEN" ;;
             esac
           else
             case "$SCHEDULE" in
-              "47 19 * * *")    P="pl ob npd" ;;
-              "47 21 * * *")    P="pl-retry ob-retry npd-retry" ;;
+              "47 19 * * *")    P="pl fm ob npd" ;;
+              "47 21 * * *")    P="pl-retry fm ob-retry npd-retry" ;;
               "30 16 8-14 * *") P="ob-monthly" ;;
               "30 16 22-28 * *") P="npd-monthly" ;;
               *)                P="" ;;

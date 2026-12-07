@@ -27,6 +27,9 @@
     },
     "api/obInvoiced.js": {
       "maxDuration": 300
+    },
+    "api/liveMetrics.js": {
+      "maxDuration": 300
     }
   }
 }

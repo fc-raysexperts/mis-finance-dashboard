@@ -8,6 +8,8 @@
  *   node scripts/scheduledRefresh.mjs pl-retry      } SECOND CHANCE (03:17 AM IST): the same three, but each one only
  *   node scripts/scheduledRefresh.mjs ob-retry      } redoes what is NOT already done tonight. If the first pass went
  *   node scripts/scheduledRefresh.mjs npd-retry     } well it finds nothing to do and ends in seconds.
+ *   node scripts/scheduledRefresh.mjs fm            Financial Metrics: invoices (collections) + balance sheets - cheap, runs after the P&L
+ *   node scripts/scheduledRefresh.mjs fm-full       the same, but every saved balance sheet / year is read again (by hand, now and then)
  *   node scripts/scheduledRefresh.mjs ob-monthly    Order Book full re-read (2nd Saturday of the month, 22:00 IST)
  *   node scripts/scheduledRefresh.mjs npd-monthly   NPD full re-read (4th Saturday of the month, 22:00 IST)
  *
@@ -143,6 +145,36 @@ async function runPL(resume = false) {
   return true;
 }
 
+/* ── Financial Metrics ──────────────────────────────────────────────────────────────────────────────
+ * Three calls to /api/liveMetrics: this year's invoices (collections), the balance sheets and the full-year profit & loss of the
+ * finished years (the Company at a Glance tiles). A normal run only
+ * reads what is missing or recent (a few Zoho calls); the very first run fills the history (about 40 calls).
+ * Both calls are safe to repeat: a copy is replaced only when it is complete.                          */
+async function runFM(full = false) {
+  const phase = full ? 'fm-full' : 'fm';
+  const q = full ? '&full=1' : '';
+  let failed = 0;
+  let r = await call(phase, 'invoices (collections)', `/api/liveMetrics?mode=refresh&part=invoices${q}`,
+    (b) => (b.saved ? null : (b.problem || (b.errors || []).map((e) => `${e.fy}: ${e.error}`).join('; ') || 'not saved')));
+  if (r.ok) log(phase, `      years read: ${Object.keys(r.body.years || {}).join(', ') || 'none'}`); else failed++;
+  await sleep(PAUSE_BETWEEN_CALLS_MS);
+  r = await call(phase, 'balance sheets', `/api/liveMetrics?mode=refresh&part=balance${q}`,
+    (b) => (b.saved ? (b.remaining > 0 ? `${b.remaining} month-end(s) still to read` : null) : (b.problem || (b.errors || []).map((e) => `${e.asOf}: ${e.error}`).join('; ') || 'not saved')));
+  if (r.ok) {
+    log(phase, `      month-ends read: ${(r.body.fetched || []).length}, saved in total: ${r.body.snapshots_saved}`);
+    for (const [d, w] of Object.entries(r.body.warnings || {})) log(phase, `      WARNING ${d}: ${w.join('; ')}`);
+  } else failed++;
+  await sleep(PAUSE_BETWEEN_CALLS_MS);
+  r = await call(phase, 'profit & loss of finished years', `/api/liveMetrics?mode=refresh&part=pl${q}`,
+    (b) => (b.saved ? null : (b.problem || (b.errors || []).map((e) => `${e.fy}: ${e.error}`).join('; ') || 'not saved')));
+  if (r.ok) {
+    const yrs = Object.entries(r.body.years || {});
+    log(phase, `      years read: ${yrs.map(([fy, y]) => `${fy} (revenue ${(y.revenue / 1e7).toFixed(2)} Cr, PBT ${(y.pbt / 1e7).toFixed(2)} Cr)`).join(', ') || 'none - saved copies are current'}`);
+    for (const [fy, y] of yrs) if (y.warnings && y.warnings.length) log(phase, `      WARNING ${fy}: ${y.warnings.join('; ')}`);
+  } else failed++;
+  return failed === 0;
+}
+
 /* ── Order Book ─────────────────────────────────────────────────────────────────────────────────── */
 async function runOB(mode, resume = false) {
   const phase = mode === 'monthly' ? 'ob-monthly' : (resume ? 'ob-retry' : 'ob');
@@ -211,7 +243,7 @@ async function runNPD(full = false, resume = false) {
 
 /* ── main ───────────────────────────────────────────────────────────────────────────────────────── */
 const phase = process.argv[2];
-const PHASES = ['pl', 'ob', 'npd', 'pl-retry', 'ob-retry', 'npd-retry', 'ob-monthly', 'npd-monthly'];
+const PHASES = ['pl', 'fm', 'ob', 'npd', 'pl-retry', 'ob-retry', 'npd-retry', 'ob-monthly', 'npd-monthly', 'fm-full'];
 if (!BASE) { console.error('APP_URL is not set. Add it under GitHub repo -> Settings -> Secrets and variables -> Actions.'); process.exit(2); }
 if (!PHASES.includes(phase)) { console.error('Usage: scheduledRefresh.mjs ' + PHASES.join(' | ')); process.exit(2); }
 
@@ -228,6 +260,8 @@ let ok = false;
 try {
   ok = phase === 'pl' ? await runPL(false)
     : phase === 'pl-retry' ? await runPL(true)
+    : phase === 'fm' ? await runFM(false)
+    : phase === 'fm-full' ? await runFM(true)
     : phase === 'ob' ? await runOB('daily', false)
     : phase === 'ob-retry' ? await runOB('daily', true)
     : phase === 'ob-monthly' ? await runOB('monthly', false)
@@ -239,4 +273,7 @@ try {
 }
 const mins = Math.round((Date.now() - started) / 60000);
 log(phase, `${ok ? 'DONE - everything refreshed' : 'FINISHED WITH FAILURES - see FAIL lines above'} in ${mins < 1 ? 'under a minute' : mins + ' min'}`);
-process.exit(ok ? 0 : 1);
+// Let Node finish closing its network connections itself (calling process.exit straight away can make Node on
+// Windows print "Assertion failed ... async.c" after the work is already done). The timer is only a safety net.
+process.exitCode = ok ? 0 : 1;
+setTimeout(() => process.exit(process.exitCode), 2000).unref();

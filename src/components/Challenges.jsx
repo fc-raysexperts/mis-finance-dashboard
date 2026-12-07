@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { loadInvestorData, DEFAULTS as INV_DEFAULTS } from '../data/investorData.js';
 import { getRevData, getExpData } from '../data/dataService.js';
 import { computeTotals } from '../data/quarterUtils.js';
+import { getFmMemo, loadFmSaved } from '../data/savedTabData.js';
+import { applyAuditedGlance } from '../data/fmCalc.js';
 import { mergeList, buildIndicators, SEVERITIES, AS_OF } from '../data/challengesData.js';
 import { useChallengeEdits, newId, SeverityPill, EditBar, SaveMessage } from './challengesShared.jsx';
 
@@ -84,6 +86,10 @@ export default function Challenges() {
   const ed = useChallengeEdits();
   const [inv, setInv] = useState(INV_DEFAULTS);
   useEffect(() => { loadInvestorData().then(setInv).catch(() => {}); }, []);
+  // the saved Zoho figures (the full-year margins below come from the audited profit & loss, like the Financial Metrics tab)
+  const [fm, setFm] = useState(getFmMemo());
+  useEffect(() => { let alive = true; loadFmSaved().then((m) => { if (alive) setFm(m); }).catch(() => {}); return () => { alive = false; }; }, []);
+  const invShown = applyAuditedGlance(inv, fm).inv;
 
   const micro = mergeList('micro', ed.view);
   const macro = mergeList('macro', ed.view);
@@ -97,9 +103,9 @@ export default function Challenges() {
     const expD = getExpData('FY27');
     const all = Array.from({ length: 12 }, (_, i) => i);
     const ytd = computeTotals(revD.data, expD.data, Object.keys(revD.data), Object.keys(expD.data), all);
-    indicators = buildIndicators(inv, ytd, Array.isArray(revD.visMo) ? revD.visMo.length : null);
+    indicators = buildIndicators(invShown, ytd, Array.isArray(revD.visMo) ? revD.visMo.length : null);
   } catch {
-    indicators = buildIndicators(inv, null, null);
+    indicators = buildIndicators(invShown, null, null);
   }
 
   // Wait for the saved changes on the first visit, so the starting content never flashes before the edited version.
