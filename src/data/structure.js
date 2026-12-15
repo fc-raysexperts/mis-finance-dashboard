@@ -61,11 +61,13 @@ function buildFYConfig() {
 }
 export const FY_CONFIG = buildFYConfig();
 
-// Returns array of visible month objects for a given FY (up to but NOT including current month)
-export function getVisibleMonths(fyId) {
+// Returns array of visible month objects for a given FY (every month that has started, including the current one).
+// `now` is only passed by the server-side scheduled refresh (see api/liveMetrics.js), which hands in the IST wall-clock
+// time so that, at 01:30 AM IST on the 1st of a month, the new month already counts (a UTC server would still be on the
+// previous day). The browser calls it with no argument, exactly as before.
+export function getVisibleMonths(fyId, now = new Date()) {
   const cfg = FY_CONFIG.find(f => f.id === fyId);
   if (!cfg) return [];
-  const now = new Date();
   return MONTHS.map((label, i) => {
     const calMonth = IDX_TO_CAL_MONTH[i];
     const year = i < 9 ? cfg.startYear : cfg.startYear + 1;

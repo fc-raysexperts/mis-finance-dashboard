@@ -13,17 +13,19 @@ let lastRefreshed = null;
 let hydrated = false;
 let hydratePromise = null;
 
-const LIVE_CACHE_KEY = 'live_cache_v1';
+export const LIVE_CACHE_KEY = 'live_cache_v1';
 
 export function getLastRefreshed() { return lastRefreshed; }
 
 // ── "Day" = starts at 12:00 AM IST ─────────────────────────────────────────
-// The saved P&L figures are refreshed every night by the scheduled run
-// (GitHub Actions, 1:17 AM IST - see .github/workflows/scheduled-refresh.yml).
-// They never expire; a browser only steps in as a SAFETY NET when the saved
-// copy is from an earlier IST day AND the night run should long be over
-// (5:00 AM IST: the nightly job starts 1:17 AM and its second-chance run 3:17 AM,
-// so by 5:00 both are over), i.e. the scheduled runs must have failed.
+// The saved P&L figures are refreshed every night by TWO independent schedulers:
+//   * Vercel's own cron (vercel.json -> /api/liveMetrics?mode=refresh&part=plmonths): once in the 1:30-2:29 AM IST hour and
+//     again in the 3:30-4:29 AM IST hour. On time, because it does not depend on GitHub. The second one does nothing
+//     when the first has already finished.
+//   * GitHub Actions (1:17 AM IST, second chance 3:17 AM - see .github/workflows/scheduled-refresh.yml), which also
+//     refreshes the other tabs. GitHub can start these hours late.
+// The saved copy never expires; a browser only steps in as a last SAFETY NET when the saved copy is from an earlier
+// IST day AND both nights' runs should long be over (5:00 AM IST).
 const IST = 'Asia/Kolkata';
 const SCHEDULED_RUN_DEADLINE_HOUR_IST = 5;
 export function istDay(date) {
@@ -108,21 +110,27 @@ export function getExpData(fyId) {
   return { data: mergeExpData(fyId), visMo: getVisibleMonths(fyId) };
 }
 
-// Only fetch live data for FY27 and future FYs — FY25 & FY26 are fully hardcoded
-function getLiveMonthsNeeded() {
+// Only fetch live data for FY27 and future FYs — FY25 & FY26 are fully hardcoded.
+// Exported (with monthQuery below) so the server-side scheduled refresh in api/liveMetrics.js reads exactly the same
+// months with exactly the same dates as the browser does.
+export function liveMonthsNeeded(now = new Date()) {
   const needed = [];
   for (const fy of FY_CONFIG) {
     if (fy.id === 'FY25' || fy.id === 'FY26') continue; // hardcoded, never fetch
-    getVisibleMonths(fy.id).forEach(m => needed.push({ fyId: fy.id, ...m }));
+    getVisibleMonths(fy.id, now).forEach(m => needed.push({ fyId: fy.id, ...m }));
   }
   return needed;
 }
+const getLiveMonthsNeeded = () => liveMonthsNeeded();
 
-async function fetchMonth(fyId, year, calMonth) {
+export function monthQuery(year, calMonth) {
   const m       = String(calMonth + 1).padStart(2, '0');
   const lastDay = new Date(year, calMonth + 1, 0).getDate();
-  const start   = `${year}-${m}-01`;
-  const end     = `${year}-${m}-${lastDay}`;
+  return { start: `${year}-${m}-01`, end: `${year}-${m}-${lastDay}` };
+}
+
+async function fetchMonth(fyId, year, calMonth) {
+  const { start, end } = monthQuery(year, calMonth);
   const res = await fetch(`/api/zoho?startDate=${start}&endDate=${end}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();

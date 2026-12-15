@@ -2,6 +2,8 @@ import { getRedis, getZohoAuth, ZohoRateLimitError, istTodayISO, sleep } from '.
 import {
   fyIdsUpTo, currentFyId, closedMonthEnds, aggregateInvoices, fetchInvoicesForFY, fetchBalanceSheet, fetchPLForFY, ZB, BS_READER, PL_READER,
 } from './_fmShared.js';
+import zohoMonthHandler from './zoho.js';
+import { liveMonthsNeeded, monthQuery, istDay, LIVE_CACHE_KEY } from '../src/data/dataService.js';
 
 // Live figures for the Financial Metrics tab, from Zoho Books, kept as a saved copy like the P&L, Order Book and NPD.
 // One function with modes (Vercel's Hobby plan allows 12 functions per deployment - this is the 12th):
@@ -12,6 +14,10 @@ import {
 //   ?mode=refresh&part=pl               scheduled. Reads the full-year profit & loss of every FINISHED financial year (the "Company at a
 //                                       Glance" tiles): a year not saved yet, the latest finished year again each night (audit entries
 //                                       can still arrive), and every year on &full=1.
+//   ?mode=refresh&part=plmonths         the P&L TAB's months (FY27 onwards), saved as live_cache_v1. Run twice a night by VERCEL's own cron
+//                                       (vercel.json "crons": 20:00 and 22:00 UTC = 1:30-2:29 and 3:30-4:29 AM IST), so the P&L is ready
+//                                       even when GitHub starts its scheduled run hours late. Safe to run twice: it does nothing when the
+//                                       saved copy is already from today (IST). Vercel calls it with the same CRON_SECRET bearer header.
 //   ?mode=probe&asOf=YYYY-MM-DD         diagnostic (needs CRON_SECRET). Shows Zoho's raw balance-sheet answer and how it was read.
 //   ?mode=probe&what=invoices           diagnostic. Shows the first invoices Zoho returns.
 //   ?mode=probe&what=pl&fy=FY26         diagnostic. Shows how a finished year's profit & loss was read (what was counted as tax, finance cost, depreciation).
@@ -197,6 +203,77 @@ async function handleRefreshPL(req, res) {
   return res.status(200).json({ mode: 'refresh', part: 'pl', saved: errors.length === 0, years: done, skipped, errors, duration_ms: Date.now() - started });
 }
 
+/* ── refresh: the P&L tab's months (run by Vercel's cron; the GitHub run does the same thing from outside) ───────── */
+const PL_LOCK_KEY = 'lock:plmonths';
+const PL_BUDGET_MS = 250 * 1000;     // no new month is started after this; the function limit is 300 s
+// A Date whose LOCAL fields show the current India time, whatever time zone the server runs in (Vercel runs in UTC).
+export const istWallClock = (d = new Date()) => new Date(d.getTime() + (330 + d.getTimezoneOffset()) * 60000);
+
+// Calls the very same /api/zoho month code the browser uses, in-process (no extra web hop), and returns its answer.
+async function readMonth(zohoHandler, m) {
+  const { start, end } = monthQuery(m.year, m.calMonth);
+  let status = 200, body = null;
+  const fake = { setHeader() { return fake; }, status(c) { status = c; return fake; }, json(b) { body = b; return fake; }, end() { return fake; } };
+  await zohoHandler({ method: 'GET', query: { startDate: start, endDate: end }, headers: {} }, fake);
+  if (status !== 200 || !body) throw new Error(`HTTP ${status} ${body?.error || ''}`.trim());
+  return body;
+}
+
+// Same rules as the browser's refresh in src/data/dataService.js: a month that fails keeps its previous saved figures, and the
+// "last refreshed" time is stamped ONLY when every month was read (so a half-done night never looks like a finished one).
+// Exported with injectable parts so it can be tested without Zoho or Upstash.
+export async function refreshPLMonths({
+  redis, zohoHandler = zohoMonthHandler, now = new Date(), force = false,
+  pauseMs = 1500, retryWaitMs = 20000, budgetMs = PL_BUDGET_MS,
+}) {
+  const started = Date.now();
+  const current = (await redis.get(LIVE_CACHE_KEY).catch(() => null)) || { cache: {}, lastRefreshed: null };
+  if (!force && current.lastRefreshed && istDay(new Date(current.lastRefreshed)) === istDay(now)) {
+    return { saved: true, skipped: true, reason: 'already refreshed today (IST)', lastRefreshed: current.lastRefreshed };
+  }
+  // Vercel's cron can occasionally deliver one run twice: only one may work at a time.
+  const gotLock = await redis.set(PL_LOCK_KEY, String(started), { nx: true, ex: 290 }).catch(() => null);
+  if (!gotLock) return { saved: false, skipped: true, reason: 'another run is already working on it' };
+
+  try {
+    const needed = liveMonthsNeeded(istWallClock(now));
+    const fresh = {}, failed = [];
+    for (let i = 0; i < needed.length; i++) {
+      const m = needed[i];
+      if (Date.now() - started > budgetMs) { failed.push(`${m.fyId} ${m.label}: ran out of time`); continue; }
+      let ok = false, err = '';
+      for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+        try { fresh[`${m.fyId}-${m.idx}`] = await readMonth(zohoHandler, m); ok = true; }
+        catch (e) {
+          err = e.message;
+          if (attempt === 0 && Date.now() - started < budgetMs - retryWaitMs) await sleep(retryWaitMs); else break;
+        }
+      }
+      if (!ok) failed.push(`${m.fyId} ${m.label}: ${err}`);
+      if (i < needed.length - 1) await sleep(pauseMs);
+    }
+    const complete = failed.length === 0;
+    let stamped = false;
+    if (Object.keys(fresh).length) {
+      // read again right before writing, so a browser or GitHub refresh that finished meanwhile is not overwritten with older months
+      const latest = (await redis.get(LIVE_CACHE_KEY).catch(() => null)) || current;
+      const lastRefreshed = complete ? new Date().toISOString() : (latest.lastRefreshed || null);
+      await redis.set(LIVE_CACHE_KEY, { cache: { ...(latest.cache || {}), ...fresh }, lastRefreshed });
+      stamped = complete;
+    }
+    return { saved: complete, months: needed.length, refreshed: Object.keys(fresh).length, failed, stamped, duration_ms: Date.now() - started };
+  } finally {
+    await redis.del(PL_LOCK_KEY).catch(() => {});
+  }
+}
+
+async function handleRefreshPLMonths(req, res) {
+  const redis = await getRedis();
+  if (!redis) return res.status(200).json({ saved: false, problem: 'the saved-data store (Upstash) is not connected' });
+  const out = await refreshPLMonths({ redis, force: req.query?.force === '1' });
+  return res.status(200).json({ mode: 'refresh', part: 'plmonths', ...out });
+}
+
 /* ── probe (diagnostic) ─────────────────────────────────────────────────────────────────────── */
 async function handleProbe(req, res) {
   if (!requireCronAuth(req, res)) return;
@@ -231,16 +308,19 @@ async function handleProbe(req, res) {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');   // same reason as the other API routes: never serve a stale copy
-  const mode = req.query?.mode || 'peek';
+  // Vercel's own cron always sends this header. If it ever arrives without the query string, it still does the P&L months.
+  const fromVercelCron = !!req.headers?.['x-vercel-cron-schedule'];
+  const mode = req.query?.mode || (fromVercelCron ? 'refresh' : 'peek');
   try {
     if (mode === 'peek') return await handlePeek(req, res);
     if (mode === 'refresh') {
       if (!requireCronAuth(req, res)) return;
-      const part = req.query?.part;
+      const part = req.query?.part || (fromVercelCron ? 'plmonths' : undefined);
       if (part === 'invoices') return await handleRefreshInvoices(req, res);
       if (part === 'balance') return await handleRefreshBalance(req, res);
       if (part === 'pl') return await handleRefreshPL(req, res);
-      return res.status(400).json({ error: 'part must be invoices, balance or pl' });
+      if (part === 'plmonths') return await handleRefreshPLMonths(req, res);
+      return res.status(400).json({ error: 'part must be invoices, balance, pl or plmonths' });
     }
     if (mode === 'probe') return await handleProbe(req, res);
     return res.status(400).json({ error: `Unknown mode "${mode}" - expected peek, refresh or probe` });

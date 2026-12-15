@@ -9,6 +9,10 @@
       "destination": "/index.html"
     }
   ],
+  "crons": [
+    { "path": "/api/liveMetrics?mode=refresh&part=plmonths", "schedule": "0 20 * * *" },
+    { "path": "/api/liveMetrics?mode=refresh&part=plmonths", "schedule": "0 22 * * *" }
+  ],
   "functions": {
     "api/npdCronRefreshPark.js": {
       "maxDuration": 300
