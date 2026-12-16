@@ -61,7 +61,7 @@ function ChartIcon() {
   );
 }
 
-export default function App() {
+export default function App({ firmSwitcher = null }) {   // DOOR: the firm drop-down is passed in by src/firms/Root.jsx (null when App is used on its own)
   const [curFY, setCurFY]       = useState('FY26');
   const [curTab, setCurTab]     = useState(0);
   const [plSub, setPlSub]       = useState(0); // P&L Statement sub-tab, 0 = Monthly P&L (default)
@@ -154,6 +154,7 @@ export default function App() {
               <span className="app-title">MIS Finance Dashboard</span>
               <span className="app-sub">Rays Power Experts</span>
             </div>
+            {firmSwitcher}
           </div>
           {showFyControls && <div className="header-center">
             <div className="fy-seg">

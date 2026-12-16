@@ -1,0 +1,34 @@
+/* Firm drop-down in the header (new file - App.css is not touched). */
+.firm-switch { position: relative; margin-left: 6px; }
+.firm-switch-btn {
+  display: flex; align-items: center; gap: 8px; cursor: pointer; white-space: nowrap;
+  background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.4); border-radius: 8px;
+  padding: 6px 12px; font-size: 12.5px; font-weight: 600; font-family: inherit;
+}
+.firm-switch-btn:hover { background: rgba(255,255,255,.24); border-color: rgba(255,255,255,.7); }
+.firm-switch-arrow { font-size: 10px; opacity: .8; }
+.firm-switch-away { position: fixed; inset: 0; z-index: 299; }
+.firm-switch-menu {
+  position: absolute; top: 110%; left: 0; z-index: 300; min-width: 230px; margin: 0; padding: 0; list-style: none;
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); overflow: hidden;
+}
+.firm-switch-item { padding: 10px 14px; font-size: 13px; font-weight: 500; color: #334155; cursor: pointer; background: #fff; }
+.firm-switch-item:hover { background: #f1f5f9; }
+.firm-switch-item.active { font-weight: 700; color: #1d4ed8; background: #eff6ff; }
+
+/* the saved-data notes on the firm screens */
+.firm-note { margin: 10px 24px 0; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; background: #eff6ff; color: #1e3a5f; border: 1px solid #bfdbfe; }
+.firm-note.warn { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+.firm-empty { margin: 40px auto; max-width: 560px; text-align: center; color: #475569; font-size: 14px; line-height: 1.6; }
+@media (max-width: 720px) {
+  .firm-switch { margin-left: 0; }
+  .firm-switch-btn { padding: 5px 9px; font-size: 11.5px; }
+  .firm-note { margin: 8px 12px 0; }
+  /* on a phone the title and the firm list would not fit side by side: the list gets its own row under the title */
+  .header-left:has(> .firm-switch) { flex-wrap: wrap; row-gap: 8px; max-width: 100%; }
+  .header-left:has(> .firm-switch) > .firm-switch { flex: 0 0 100%; }
+  .header-left:has(> .firm-switch) .firm-switch-btn { width: 100%; justify-content: space-between; }
+  .firm-switch-menu { min-width: 100%; }
+}
+.firm-retry { margin-left: 8px; padding: 3px 10px; border-radius: 6px; border: 1px solid #b91c1c; background: #fff; color: #b91c1c; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.firm-retry:hover { background: #fee2e2; }

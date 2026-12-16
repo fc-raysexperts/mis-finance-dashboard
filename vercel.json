@@ -11,7 +11,13 @@
   ],
   "crons": [
     { "path": "/api/liveMetrics?mode=refresh&part=plmonths", "schedule": "0 20 * * *" },
-    { "path": "/api/liveMetrics?mode=refresh&part=plmonths", "schedule": "0 22 * * *" }
+    { "path": "/api/liveMetrics?mode=refresh&part=plmonths", "schedule": "0 22 * * *" },
+    { "path": "/api/liveMetrics?org=energy&mode=refresh", "schedule": "0 19 * * *" },
+    { "path": "/api/liveMetrics?org=energy&mode=refresh", "schedule": "0 21 * * *" },
+    { "path": "/api/liveMetrics?org=tech&mode=refresh", "schedule": "0 20 * * *" },
+    { "path": "/api/liveMetrics?org=tech&mode=refresh", "schedule": "0 22 * * *" },
+    { "path": "/api/liveMetrics?org=om&mode=refresh", "schedule": "0 19 * * *" },
+    { "path": "/api/liveMetrics?org=om&mode=refresh", "schedule": "0 21 * * *" }
   ],
   "functions": {
     "api/npdCronRefreshPark.js": {

@@ -4,6 +4,7 @@ import {
 } from './_fmShared.js';
 import zohoMonthHandler from './zoho.js';
 import { liveMonthsNeeded, monthQuery, istDay, LIVE_CACHE_KEY } from '../src/data/dataService.js';
+import { handleFirmRequest } from './_firmHandler.js';   // DOOR 1 of 2: the other firms' code (RPE Energy Reserve, RPE Technologies, Rays O&M Experts) - a separate set of files
 
 // Live figures for the Financial Metrics tab, from Zoho Books, kept as a saved copy like the P&L, Order Book and NPD.
 // One function with modes (Vercel's Hobby plan allows 12 functions per deployment - this is the 12th):
@@ -308,6 +309,8 @@ async function handleProbe(req, res) {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');   // same reason as the other API routes: never serve a stale copy
+  // DOOR 2 of 2: a request that names another firm (?org=tech|energy|om) is handled entirely by the firm files. Without ?org= (or org=rays) nothing below changes.
+  if (req.query?.org && req.query.org !== 'rays') return handleFirmRequest(req, res);
   // Vercel's own cron always sends this header. If it ever arrives without the query string, it still does the P&L months.
   const fromVercelCron = !!req.headers?.['x-vercel-cron-schedule'];
   const mode = req.query?.mode || (fromVercelCron ? 'refresh' : 'peek');
