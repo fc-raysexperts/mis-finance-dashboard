@@ -143,19 +143,34 @@ export function loadFirm(key, { force = false } = {}) {
 }
 
 // Asks the server to read Zoho again (in short chunks - the server says "done" when it has finished), then re-reads the saved copy.
+// When Zoho says "too fast" the page simply waits and asks again by itself (up to 3 times); it only says anything about it if that did not help
+// AND the person pressed the button. A refresh the page started on its own (auto) stays silent: what is saved is already on the screen.
 export async function refreshFirmLive(key, { auto = false } = {}) {
   if (getFirm(key).refreshing) return;
   patch(key, { refreshing: true, progress: 'Fetching…', note: '' });
   let note = '';
+  let slowed = 0;
   try {
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 24; i++) {
       const r = await fetch(`/api/liveMetrics?org=${encodeURIComponent(key)}&mode=refresh&manual=1`);
       const d = await r.json().catch(() => null);
       if (!d) { note = `The server did not answer properly (HTTP ${r.status}).`; break; }
       if (d.skipped && /30 minutes/.test(d.reason || '')) { note = auto ? '' : `Already refreshed a moment ago (${d.reason}).`; break; }
       if (d.tokenError) { note = `Zoho would not issue an access token (${d.tokenError}).`; break; }
       if (d.blocked) { note = `Zoho Books would not let the dashboard read this organisation: ${friendlyBlocked(d.blocked)}`; break; }
-      if (d.rateLimited) { note = 'Zoho Books is limiting how fast it can be asked right now. What was read is saved; the nightly refresh will finish the rest.'; break; }
+      if (d.rateLimited) {
+        slowed++;
+        if (slowed <= 3) {
+          const wait = Math.min(90, Math.max(20, Number(d.retryAfterSec) || 45));
+          patch(key, { progress: 'Zoho Books is busy - waiting a moment…' });
+          await loadFirm(key, { force: true });                       // show what has been saved so far while waiting
+          await new Promise(res => setTimeout(res, wait * 1000));
+          patch(key, { progress: 'Fetching…' });
+          continue;
+        }
+        note = auto ? '' : 'Zoho Books is busy right now. Everything read so far is saved, and the rest fills in by itself in the next scheduled refresh.';
+        break;
+      }
       if (d.error) { note = String(d.error); break; }
       if (d.skipped && /another run/.test(d.reason || '')) { await new Promise(res => setTimeout(res, 4000)); continue; }
       patch(key, { progress: d.remaining ? `Fetching… (${d.remaining} left)` : 'Fetching…' });

@@ -62,7 +62,7 @@ async function refresh(req, res, firm) {
     mode: manual ? 'manual' : 'cron',
     force: !manual && req.query?.force === '1',
     // the browser's chunk is short (the page calls again until it is done); the scheduled run has the whole function limit
-    ...(manual ? { budgetMs: 40 * 1000, pauseMs: 1000, retryWaitMs: 3000 } : {}),
+    ...(manual ? { budgetMs: 40 * 1000, pauseMs: 1500, retryWaitMs: 3000 } : {}),
   });
   const status = out.tokenError ? 500 : out.rateLimited ? 429 : out.blocked ? 503 : 200;
   return res.status(status).json({ mode: 'refresh', org: firm.key, ...out });

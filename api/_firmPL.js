@@ -21,6 +21,7 @@ import { readReportLeaves, ZB } from './_fmShared.js';
 import { fetchZohoJson } from './_npdShared.js';
 
 // RAISE THIS NUMBER whenever the reading rules below change what is counted - every saved month made by an older version is read again.
+// (Accepting an "empty month" answer, below, does not change what any saved month counts - so it stays 1 and nothing is read twice.)
 export const FIRM_PL_READER = 1;
 
 const norm = (t) => String(t).toLowerCase().replace(/[^a-z]/g, '');
@@ -98,24 +99,73 @@ export function readFirmMonth(json) {
   return { rev, exp, heads, net, reportedNet: reportedNet === null ? null : r2(reportedNet), warnings, reader: FIRM_PL_READER };
 }
 
+// A month in which the firm booked nothing (before its books began, or an idle month) is a perfectly good answer from Zoho: a "success" report
+// with no figures in it. It is NOT a failure and must not be asked for again and again. Returns null when the answer holds anything that looks
+// like a figure (then it is not an empty month, it is something this reader does not understand), or when Zoho did not say "success".
+export function readEmptyMonth(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+  if (json.code !== undefined && json.code !== 0) return null;
+  const root = json.profit_and_loss ? json.profit_and_loss : json;
+  const leaves = readReportLeaves(root);
+  if (leaves.some(l => Math.abs(l.total) > 0.005)) return null;
+  return { rev: {}, exp: {}, heads: {}, net: 0, reportedNet: null, warnings: [], reader: FIRM_PL_READER, empty: true };
+}
+
+// "the answer said success and is clearly a profit & loss report" - Zoho's own container, or its own report-type label
+const clearlyPL = (d) => !!(d && typeof d === 'object' && (d.profit_and_loss || (d.page_context && d.page_context.report_type === 'profit_and_loss')));
+
+// What Zoho sent, described WITHOUT any figure or text from it - only the names of the top-level fields and how big each is.
+// Goes into the "could not be read" message, so a report shape this reader does not know can be seen and fixed next time.
+export function describeShape(d) {
+  if (d === null || d === undefined) return 'no answer';
+  if (typeof d !== 'object') return `a ${typeof d}`;
+  if (Array.isArray(d)) return `a list of ${d.length}`;
+  const part = (k) => {
+    const v = d[k];
+    const name = String(k).replace(/[^A-Za-z0-9_]/g, '').slice(0, 24);
+    if (Array.isArray(v)) return `${name}[${v.length}]`;
+    if (v && typeof v === 'object') return `${name}{${Object.keys(v).length}}`;
+    return name;
+  };
+  const keys = Object.keys(d).slice(0, 8).map(part).join(', ');
+  return `code ${d.code === undefined ? '-' : String(d.code).replace(/[^0-9-]/g, '').slice(0, 6)}; fields: ${keys || 'none'}`;
+}
+
 // One month (or any date range) from Zoho. The newer report format first (the one Zoho's own screen uses), then the older one.
+// A "success, nothing booked" answer is kept as an empty month ({ empty: true }) - see readEmptyMonth.
 export async function fetchFirmPLMonth(H, ORG, start, end) {
   const attempts = [
     { label: 'new', url: `${ZB}/reports/profitandloss?${ORG}&filter_by=TransactionDate.CustomDate&from_date=${start}&to_date=${end}&usestate=false&response_option=1&is_new_flow=true&is_response_new_flow=true` },
     { label: 'old', url: `${ZB}/reports/profitandloss?${ORG}&from_date=${start}&to_date=${end}` },
   ];
   const problems = [];
+  let empty = null;                                   // the first answer that was a clean "nothing booked"
+  let answered = 0;                                   // how many attempts got a proper answer from Zoho (not an error)
   for (const a of attempts) {
     try {
       const d = await fetchZohoJson(a.url, H);
       if (d.code !== undefined && d.code !== 0) throw new Error(`Zoho said "${d.message || d.code}" (code ${d.code})`);
+      answered++;
       const month = readFirmMonth(d);
       if (month) return { ...month, format: a.label, fetchedAt: new Date().toISOString() };
-      problems.push(`${a.label}: not a profit and loss report`);
+      const none = readEmptyMonth(d);
+      if (none) {
+        if (!empty) empty = { ...none, format: a.label, fetchedAt: new Date().toISOString() };
+        // the newer format said, in so many words, that this is a profit & loss report with nothing in it: no need to ask the older one as well
+        if (a.label === 'new' && clearlyPL(d)) return empty;
+        problems.push(`${a.label}: no figures in the answer`);
+        continue;
+      }
+      problems.push(`${a.label}: not a profit and loss report (${describeShape(d)})`);
     } catch (e) {
       if (e && e.name === 'ZohoRateLimitError') throw e;
       problems.push(`${a.label}: ${e.message}`);
     }
   }
-  throw new Error(`profit and loss ${start} to ${end} could not be read (${problems.join('; ')})`);
+  // Both formats answered "success" and neither had a figure: the firm booked nothing in these dates.
+  if (empty && answered > 0 && problems.every(p => /no figures in the answer$/.test(p) || /^old: /.test(p))) return empty;
+  const err = new Error(`profit and loss ${start} to ${end} could not be read (${problems.join('; ')})`);
+  // Zoho answered properly but in a shape this reader does not know: asking again straight away would get the same answer.
+  if (answered > 0 && problems.every(p => /not a profit and loss report|no figures in the answer/.test(p))) err.unreadable = true;
+  throw err;
 }
