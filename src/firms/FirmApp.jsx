@@ -3,6 +3,7 @@ import FinTable from '../components/FinTable.jsx';
 import FirmMonthlyPL from './FirmMonthlyPL.jsx';
 import FirmComparison from './FirmComparison.jsx';
 import FirmMetrics from './FirmMetrics.jsx';
+import ConsolidationNotes from './ConsolidationNotes.jsx';
 import { downloadFirmFYSheet, downloadFirmComparisonSheet } from './firmExcel.js';
 import { useFirm, loadFirm, friendlyBlocked } from './firmData.js';
 import { firmByKey } from './firms.js';
@@ -170,15 +171,16 @@ export default function FirmApp({ firmKey, firmSwitcher }) {
       {banner}
       {st.note && <div className="error-banner">⚠ {st.note}</div>}
       {model && !noFigures && blocked && <div className="error-banner">⚠ The last scheduled read of {firm.name} was refused by Zoho Books: {blocked}. The figures below are from the last successful read.</div>}
-      {missing.length > 0 && <div className="error-banner">⚠ {missing.map(m => m.label).join(', ')} of {fyLabel} {missing.length === 1 ? 'is' : 'are'} not saved yet and show as zero. They fill in on the next refresh.</div>}
+      {missing.length > 0 && <div className="error-banner">⚠ {missing.map(m => m.label).join(', ')} of {fyLabel} {missing.length === 1 ? 'is' : 'are'} not saved yet {model.consolidated ? 'for every one of the four firms, so the totals for ' + (missing.length === 1 ? 'that month are' : 'those months are') + ' incomplete.' : 'and show as zero.'} They fill in on the next refresh.</div>}
       {model && model.warnings.length > 0 && (
-        <div className="error-banner">⚠ Zoho report checks: {model.warnings.slice(0, 3).join(' · ')}{model.warnings.length > 3 ? ` · and ${model.warnings.length - 3} more` : ''}</div>
+        <div className="error-banner">⚠ {model.consolidated ? 'Consolidated checks' : 'Zoho report checks'}: {model.warnings.slice(0, 3).join(' · ')}{model.warnings.length > 3 ? ` · and ${model.warnings.length - 3} more` : ''}</div>
       )}
+      {model && model.consolidated && !noFigures && <ConsolidationNotes model={model} />}
 
       <main className="app-main">{body()}</main>
 
       <footer className="app-footer">
-        Values in Indian format · Cr = Crores · L = Lakhs · {firm.name} · Unaudited · Zoho Books
+        Values in Indian format · Cr = Crores · L = Lakhs · {model && model.consolidated ? 'Consolidated Data (the four firms added together, trade between them removed) · RPEL as on its own screen, the other three Unaudited · Zoho Books' : `${firm.name} · Unaudited · Zoho Books`}
       </footer>
 
       {showCredits && (

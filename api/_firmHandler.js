@@ -5,6 +5,7 @@
 //   GET /api/liveMetrics?org=tech&mode=refresh[&force=1]          the scheduled run (Vercel cron) - needs the CRON_SECRET bearer header
 //   GET /api/liveMetrics?org=tech&mode=refresh&manual=1           the browser's refresh - no secret, but fenced in (see _firmRefresh.js)
 //   GET /api/liveMetrics?org=tech&mode=probe&what=access|month|bs diagnostics - need the CRON_SECRET bearer header
+//   GET /api/liveMetrics?org=consol&mode=peek|refresh             the list of trade between the four firms for "Consolidated Data" (api/_consolRefresh.js)
 //
 // An unknown firm key is a 400 - it never falls back to RPEL's data.
 
@@ -14,6 +15,7 @@ import { resolveFirm, firmPublic, firmKeys, firmFyIds, firmAuth, FIRM_KEYS } fro
 import { refreshFirm } from './_firmRefresh.js';
 import { fetchFirmPLMonth } from './_firmPL.js';
 import { addParentDue } from './_firmBalance.js';
+import { CONSOL_KEY, handleConsolRequest } from './_consolRefresh.js';   // "Consolidated Data": the trade between the four firms (not a firm of its own)
 
 function requireCronAuth(req, res) {
   const cronSecret = process.env.CRON_SECRET;
@@ -94,6 +96,7 @@ async function probe(req, res, firm) {
 
 export async function handleFirmRequest(req, res) {
   const raw = req.query?.org;
+  if (raw === CONSOL_KEY) return handleConsolRequest(req, res, { getRedis, requireCronAuth });
   const firm = resolveFirm(raw);
   if (!firm) {
     const shown = typeof raw === 'string' ? raw.slice(0, 30) : '(not a single value)';

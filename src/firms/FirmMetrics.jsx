@@ -87,7 +87,9 @@ export function firmGlance(model, fyId) {
   if (model.missingMonths(fyId).length > 0) return null;
   const rev = model.getRevData(fyId), exp = model.getExpData(fyId);
   const t = F.periodTotals(rev.data, exp.data, ALL12);
-  const opRev = sumRows(rev.data, model.headSubs('rev', 'Operating Income'), ALL12);
+  // revenue from operations: the firm's "Operating Income" section; for Consolidated (RPEL's own rows) everything except "Other & Indirect Income"
+  const opHeads = model.consolidated ? model.structure.rev.map(g => g.head).filter(h => h !== 'Other & Indirect Income') : ['Operating Income'];
+  const opRev = opHeads.reduce((s, h) => s + sumRows(rev.data, model.headSubs('rev', h), ALL12), 0);
   const m = (v) => (opRev > 0 ? (v / opRev) * 100 : null);
   return { fy: fyId, opRev, pbt: t.pbt, ebitda: t.ebitda, pbtMargin: m(t.pbt), ebitdaMargin: m(t.ebitda), savedAt: model.fyStamp(fyId) };
 }
@@ -152,8 +154,10 @@ export default function FirmMetrics({ model, curFY }) {
   const cumPrior = priorSeries ? F.cumulative(priorSeries.map(s => s.revenue)) : null;
   const points = series.map((s, i) => ({ name: F.shortMonth(curFY, s.idx), revenue: s.revenue, ebitda: s.ebitda, cumRevenue: cumRev[i], cumPrior: cumPrior ? cumPrior[i] : null }));
 
-  const cb = firmCostSplit(model, expD.data, cur, idxs);
-  const { rows: costRowsList, totalPct } = firmCostRows(cb, cur.totalRev);
+  // Consolidated uses RPEL's own cost split (its rows), the other firms the Zoho-section split
+  const splitOf = (exp, totals) => (model.consolidated ? F.costBreakdown(exp, totals, idxs) : firmCostSplit(model, exp, totals, idxs));
+  const cb = splitOf(expD.data, cur);
+  const { rows: costRowsList, totalPct } = model.consolidated ? F.costRows(cb, cur.totalRev) : firmCostRows(cb, cur.totalRev);
   const pctOfRev = (v) => (cur.totalRev > 0 ? (v / cur.totalRev) * 100 : 0);
   const bridge = cur.totalRev > 0 ? [
     { label: 'EBITDA', value: fmt(cb.ebitda), pct: pctOfRev(cb.ebitda), strong: true },
@@ -190,7 +194,7 @@ export default function FirmMetrics({ model, curFY }) {
   const days = F.daysIn(curFY, idxs);
   const recDays = pm && liveCol ? F.receivableDays(pm.receivables, liveCol.gross, days) : null;
   const recDaysSame = pmSame && priorCol && priorCol.gross > 0 ? F.receivableDays(pmSame.receivables, priorCol.gross, F.daysIn(prevFY, idxs)) : null;
-  const priorCb = prior ? firmCostSplit(model, priorData.exp, prior, idxs) : null;
+  const priorCb = prior ? splitOf(priorData.exp, prior) : null;
   const payDays = pm ? F.payableDays(pm.payables, cb.purchases, days) : null;
   const paySame = pmSame && priorCb ? F.payableDays(pmSame.payables, priorCb.purchases, F.daysIn(prevFY, idxs)) : null;
 
@@ -212,7 +216,7 @@ export default function FirmMetrics({ model, curFY }) {
   const gl = firmGlance(model, gFy);
   const gEnd = F.monthEndKey(gFy, 11);
   const glPos = F.positionMetrics(F.snapshotAt(fm.balance, gFy, 11)?.snap);
-  const liveGlance = !!(glPos && okNum(glPos.equity) && okNum(glPos.cash));
+  const liveGlance = !!(glPos && okNum(glPos.cash) && (model.consolidated || okNum(glPos.equity)));
   const gLabel = FY_CONFIG.find(f => f.id === gFy)?.label || gFy;
 
   return (
@@ -319,7 +323,7 @@ export default function FirmMetrics({ model, curFY }) {
               <KPICard label="Outstanding" value={inr(liveCol.outstanding)}
                 sub={`${okNum(liveCol.outstandingPct) ? liveCol.outstandingPct.toFixed(1) : '0.0'}% of gross billing${liveCol.overdue > 0 ? ` · ${inr(liveCol.overdue)} already past due date` : ''}`} positive={null} />
             </div>
-            <div className="fm-note">Live from Zoho Books · draft and void invoices left out · open balances as at {invDoc?.asOf ? dayLabel(invDoc.asOf) : 'the last refresh'}.
+            <div className="fm-note">Live from Zoho Books · draft and void invoices left out{model.consolidated ? ' · invoices between the four firms taken out' : ''} · open balances as at {invDoc?.asOf ? dayLabel(invDoc.asOf) : 'the last refresh'}.
               "Collected" = invoice total minus what is still open today, so credit notes applied to an invoice count as collected.</div>
           </>
         ) : (
@@ -339,20 +343,23 @@ export default function FirmMetrics({ model, curFY }) {
                 sub={okNum(payDays) ? (daysSub(payDays, paySame)?.text) : 'needs trade payables and cost of goods for this view'} positive={null} />
               <KPICard label="Current Ratio" value={ratioTxt(pm.currentRatio)}
                 sub={okNum(pm.currentRatio) ? (pmSame && okNum(pmSame.currentRatio) ? `${ratioTxt(pmSame.currentRatio)} at ${dayLabel(posSame.key)}` : 'current assets ÷ current liabilities') : 'current assets / liabilities not found in the report'} positive={null} />
-              <KPICard label="Gearing (Debt / Equity)" value={ratioTxt(pm.debtEquity)}
-                sub={pmOpen && okNum(pmOpen.debtEquity) ? `${ratioTxt(pmOpen.debtEquity)} at ${dayLabel(posOpen.key)}` : 'bank and other outside borrowings only'} positive={null} />
+              {!model.consolidated && <KPICard label="Gearing (Debt / Equity)" value={ratioTxt(pm.debtEquity)}
+                sub={pmOpen && okNum(pmOpen.debtEquity) ? `${ratioTxt(pmOpen.debtEquity)} at ${dayLabel(posOpen.key)}` : 'bank and other outside borrowings only'} positive={null} />}
               <KPICard label="Cash & Bank" value={inr(pm.cash)} sub={deltaPos(pm.cash, pmOpen?.cash, true)?.text} positive={deltaPos(pm.cash, pmOpen?.cash, true)?.positive} />
               <KPICard label="Borrowings" value={inr(pm.debt)} sub={deltaPos(pm.debt, pmOpen?.debt, false)?.text} positive={deltaPos(pm.debt, pmOpen?.debt, false)?.positive} />
               <KPICard label={okNum(pm.netDebt) && pm.netDebt > 0 ? 'Net Debt (borrowings − cash)' : 'Net Cash (cash − borrowings)'}
                 value={okNum(pm.netDebt) ? inr(Math.abs(pm.netDebt)) : '—'}
                 sub={okNum(pm.netDebt) && pmOpen && okNum(pmOpen.netDebt) ? `net cash ${pm.netDebt <= pmOpen.netDebt ? 'up' : 'down'} ${inr(Math.abs(pm.netDebt - pmOpen.netDebt))} since ${dayLabel(posOpen.key)}` : null}
                 positive={okNum(pm.netDebt) && pmOpen && okNum(pmOpen.netDebt) ? (pm.netDebt - pmOpen.netDebt) <= 0 : undefined} />
-              <KPICard label="Shareholders' Funds" value={inr(pm.equity)} sub={deltaPos(pm.equity, pmOpen?.equity, true)?.text} positive={deltaPos(pm.equity, pmOpen?.equity, true)?.positive} />
+              {!model.consolidated && <KPICard label="Shareholders' Funds" value={inr(pm.equity)} sub={deltaPos(pm.equity, pmOpen?.equity, true)?.text} positive={deltaPos(pm.equity, pmOpen?.equity, true)?.positive} />}
             </div>
             {dueNow && dueNow.total > 0.5 && (
               <div className="kpi-row" style={{ marginTop: 12 }}>
                 <KPICard label="Due to Parent (outside gearing)" value={inr(dueNow.total)} sub="loans and OCDs with Rays Power Experts Ltd. - not counted in borrowings or gearing" positive={null} />
               </div>
+            )}
+            {model.consolidated && (
+              <div className="fm-note fm-warn">The four firms' balance sheets are added together. Balances between the firms (what one owes another for the trade above, and loans between them) cannot be separated in Zoho's balance sheet, so they are still inside receivables, payables and the current ratio{fm.intraGroupOpen > 0.5 ? ` - at the last read, ${inr(fm.intraGroupOpen)} (incl. GST) was open on invoices between the firms in the sellers' books` : ''}. Shareholders' funds and gearing are not shown for the group.</div>
             )}
             <div className="fm-note">Live from the Zoho Books balance sheet at the last closed month-end of this view. Receivable days = trade receivables ÷ billing (incl. GST) in the months ÷ days in them; payable days = trade payables ÷ cost of goods sold (before GST, so it reads a little high) ÷ days; gearing = all loan, overdraft and cash-credit accounts from outside the group ÷ shareholders' funds.</div>
             <details className="fm-details">
@@ -360,7 +367,7 @@ export default function FirmMetrics({ model, curFY }) {
               <div className="fm-lines">
                 <div><b>Cash &amp; bank</b>{posNow.snap.lines?.cash?.length ? posNow.snap.lines.cash.map(l => <div key={l.name} className="fm-line"><span>{l.name}</span><span>{inr(l.amount)}</span></div>) : <div className="fm-line"><span>none recognised</span></div>}</div>
                 <div><b>Borrowings</b>{posNow.snap.lines?.debt?.length ? posNow.snap.lines.debt.map(l => <div key={l.name} className="fm-line"><span>{l.name}</span><span>{inr(l.amount)}</span></div>) : <div className="fm-line"><span>no loan, overdraft or cash-credit account has a balance</span></div>}</div>
-                <div><b>Due to parent</b>{dueNow?.lines?.length ? dueNow.lines.map(l => <div key={l.name} className="fm-line"><span>{l.name}</span><span>{inr(l.amount)}</span></div>) : <div className="fm-line"><span>none</span></div>}</div>
+                {!model.consolidated && <div><b>Due to parent</b>{dueNow?.lines?.length ? dueNow.lines.map(l => <div key={l.name} className="fm-line"><span>{l.name}</span><span>{inr(l.amount)}</span></div>) : <div className="fm-line"><span>none</span></div>}</div>}
               </div>
               <div className="fm-note">Not counted as cash: GST cash ledger, accrued FD interest, deposits given, advances, investments in group companies. Loans from the parent company and its OCDs are shown separately because they are group funding, not bank debt.</div>
               {posNow.snap.lines?.loansGiven?.length > 0 && <div className="fm-note">Loans given (money the company lent out - not a borrowing): {posNow.snap.lines.loansGiven.map(l => `${l.name} (${inr(l.amount)})`).join('; ')}.</div>}
@@ -375,7 +382,7 @@ export default function FirmMetrics({ model, curFY }) {
 
       {/* Company at a Glance - the last finished year, from the saved monthly P&Ls */}
       <div className="chart-card">
-        <div className="chart-card-title">Company at a Glance — {gLabel} Full Year (Unaudited · Zoho Books)</div>
+        <div className="chart-card-title">Company at a Glance — {gLabel} Full Year ({model.consolidated ? 'Consolidated · Unaudited' : 'Unaudited · Zoho Books'})</div>
         {gl ? (
           <>
             <div className="kpi-row">
@@ -386,11 +393,15 @@ export default function FirmMetrics({ model, curFY }) {
             </div>
             <div className="kpi-row" style={{ marginTop: 12 }}>
               <KPICard label="EBITDA Margin" value={okNum(gl.ebitdaMargin) ? `${gl.ebitdaMargin.toFixed(1)}%` : '—'} sub="on revenue from operations" positive={null} />
-              <KPICard label="Shareholders' Funds" value={liveGlance ? inr(glPos.equity) : '—'} sub={liveGlance ? `live from Zoho, ${dayLabel(gEnd)}` : `no balance sheet saved for ${dayLabel(gEnd)}`} positive={null} />
-              <KPICard label="Cash & Bank Equivalents" value={liveGlance ? inr(glPos.cash) : '—'} sub={liveGlance ? `live from Zoho, ${dayLabel(gEnd)}` : null} positive={null} />
-              <KPICard label="Gearing (D/E)" value={liveGlance && okNum(glPos.debtEquity) ? ratioTxt(glPos.debtEquity) : '—'} sub={liveGlance && okNum(glPos.debt) ? `Borrowings ${inr(glPos.debt)}` : null} positive={null} />
+              {!model.consolidated && <KPICard label="Shareholders' Funds" value={liveGlance ? inr(glPos.equity) : '—'} sub={liveGlance ? `live from Zoho, ${dayLabel(gEnd)}` : `no balance sheet saved for ${dayLabel(gEnd)}`} positive={null} />}
+              <KPICard label="Cash & Bank Equivalents" value={liveGlance ? inr(glPos.cash) : '—'} sub={liveGlance ? `live from Zoho, ${dayLabel(gEnd)}` : (model.consolidated ? `no balance sheet saved for ${dayLabel(gEnd)}` : null)} positive={null} />
+              {model.consolidated
+                ? <KPICard label="Borrowings" value={liveGlance && okNum(glPos.debt) ? inr(glPos.debt) : '—'} sub={liveGlance ? `outside borrowings, ${dayLabel(gEnd)}` : null} positive={null} />
+                : <KPICard label="Gearing (D/E)" value={liveGlance && okNum(glPos.debtEquity) ? ratioTxt(glPos.debtEquity) : '—'} sub={liveGlance && okNum(glPos.debt) ? `Borrowings ${inr(glPos.debt)}` : null} positive={null} />}
             </div>
-            <div className="fm-note">Worked out from the {gFy} monthly profit &amp; loss saved from Zoho Books{gl.savedAt ? ` (saved ${stampLabel(gl.savedAt)})` : ''}; this firm's books are not audited here. Revenue is revenue from operations - interest and other non-operating income are left out of it. PBT = net profit + tax; EBITDA = PBT + finance costs + depreciation - the same rules as the P&amp;L tab.</div>
+            <div className="fm-note">{model.consolidated
+              ? <>Worked out from the {gFy} monthly figures of the four firms added together (RPEL as in its audited sheet, the three subsidiaries from Zoho Books, unaudited), with the trade between the firms taken out.</>
+              : <>Worked out from the {gFy} monthly profit &amp; loss saved from Zoho Books{gl.savedAt ? ` (saved ${stampLabel(gl.savedAt)})` : ''}; this firm's books are not audited here.</>} Revenue is revenue from operations - interest and other non-operating income are left out of it. PBT = net profit + tax; EBITDA = PBT + finance costs + depreciation - the same rules as the P&amp;L tab.</div>
           </>
         ) : (
           <div className="fm-note">{model.fyList.some(f => f.id === gFy) ? `Not every month of ${gLabel} is saved yet, so the full-year figures are not shown. They appear after the next refresh.` : `${gLabel} is before ${model.firm.short} joined this dashboard.`}</div>
@@ -400,13 +411,17 @@ export default function FirmMetrics({ model, curFY }) {
       <details className="fm-details fm-basis">
         <summary>How these numbers are worked out</summary>
         <ul>
-          <li><b>Source:</b> everything on this screen is read from {model.firm.name}'s own Zoho Books organisation. Nothing is typed in, and RPEL's figures are never mixed in.</li>
+          {model.consolidated
+            ? <li><b>Source:</b> the four firms' own saved figures added together - RPEL as on its own screen, and RPE Technologies, RPE Energy Reserve and Rays O&amp;M Experts from their Zoho Books organisations, placed into RPEL's rows. Every invoice from one of the four firms to another (and the bill the buyer booked for it) is taken out, so nothing is counted twice. Nothing is typed in.</li>
+            : <li><b>Source:</b> everything on this screen is read from {model.firm.name}'s own Zoho Books organisation. Nothing is typed in, and RPEL's figures are never mixed in.</li>}
           <li><b>Months compared:</b> only closed months. The running month is left out until it ends, and last year is set against exactly the same months.</li>
-          <li><b>EBITDA</b> = revenue − expenses + finance costs + the tax-paid line (+ depreciation where booked) - the same rule as the P&amp;L tabs.</li>
+          <li><b>EBITDA</b> = revenue − expenses + finance costs (bank charges included, as in RPEL's chart of accounts) + the tax-paid line (+ depreciation where booked) - the same rule as the P&amp;L tabs.</li>
           <li><b>% change</b> = (this period ÷ same months last year − 1); "n.m." means one of the two is a loss, so a percentage would mislead.</li>
           <li><b>Where the money went:</b> cost of goods sold (Zoho's own section) + employee cost (accounts named salary, wages, staff, labour, PF/ESI, bonus) + other operating costs + EBITDA = 100% of revenue. Finance cost, depreciation and the tax-paid line are shown only in the bridge to PBT.</li>
           <li><b>Collections:</b> every Zoho invoice dated in the months (draft and void excluded), at its total incl. GST; "collected" is the total minus the balance still open today.</li>
-          <li><b>Position:</b> Zoho balance sheet at the last closed month-end of the view. Borrowings = outside loan, overdraft and cash-credit accounts; loans and OCDs with the parent company are on their own "Due to parent" line and are not part of gearing.</li>
+          {model.consolidated
+            ? <li><b>Position:</b> the four balance sheets at the last closed month-end of the view, added together (only when all four are saved for that date). Borrowings = outside loan, overdraft and cash-credit accounts; loans and OCDs the subsidiaries owe RPEL are not borrowings of the group. Shareholders' funds and gearing are not shown.</li>
+            : <li><b>Position:</b> Zoho balance sheet at the last closed month-end of the view. Borrowings = outside loan, overdraft and cash-credit accounts; loans and OCDs with the parent company are on their own "Due to parent" line and are not part of gearing.</li>}
         </ul>
       </details>
     </div>
