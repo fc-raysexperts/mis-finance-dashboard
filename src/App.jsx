@@ -17,16 +17,19 @@ import { prefetchSavedTabs } from './data/savedTabData.js';
 
 // Financial Projections is loaded only when its tab is opened (it carries the whole model as static data).
 const FinancialProjections = lazy(() => import('./components/FinancialProjections.jsx'));
+// Ex-Modules (revenue and expenses without modules, with projections) is loaded only when its tab is opened: it also reads the model file.
+const ExModules = lazy(() => import('./exmod/ExModules.jsx'));
 
-const TABS = ['P&L Statement', 'Financial Metrics', 'Order Book & Outlook', 'New Park Development', 'More Details', 'Financial Projections', 'Challenges', 'Mitigants'];
+const TABS = ['P&L Statement', 'Financial Metrics', 'Order Book & Outlook', 'New Park Development', 'More Details', 'Financial Projections', 'Ex-Modules', 'Challenges', 'Mitigants'];
 const PL_TAB = 0;
 const FINANCIAL_METRICS_TAB = 1;
 const OB_TAB = 2;
 const NPD_TAB = 3;
 const MORE_DETAILS_TAB = 4;
 const FP_TAB = 5;
-const CHALLENGES_TAB = 6;
-const MITIGANTS_TAB = 7;
+const EX_MODULES_TAB = 6;
+const CHALLENGES_TAB = 7;
+const MITIGANTS_TAB = 8;
 // P&L Statement groups the four P&L views as sub-tabs (same pattern as More Details).
 const PL_SUBTABS = ['Monthly P&L', 'Revenue', 'Expenses', 'Comparison'];
 const PL_COMPARISON = 3; // index of 'Comparison' in PL_SUBTABS
@@ -212,6 +215,11 @@ export default function App({ firmSwitcher = null }) {   // DOOR: the firm drop-
         {curTab === FP_TAB && (
           <Suspense fallback={<div className="fp-loading">Loading Financial Projections…</div>}>
             <FinancialProjections />
+          </Suspense>
+        )}
+        {curTab === EX_MODULES_TAB && (
+          <Suspense fallback={<div className="fp-loading">Loading Ex-Modules…</div>}>
+            <ExModules />
           </Suspense>
         )}
         {curTab === CHALLENGES_TAB && <Challenges />}

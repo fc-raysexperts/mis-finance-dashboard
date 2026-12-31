@@ -19,7 +19,9 @@
     { "path": "/api/liveMetrics?org=om&mode=refresh", "schedule": "0 19 * * *" },
     { "path": "/api/liveMetrics?org=om&mode=refresh", "schedule": "0 21 * * *" },
     { "path": "/api/liveMetrics?org=consol&mode=refresh", "schedule": "0 23 * * *" },
-    { "path": "/api/liveMetrics?org=consol&mode=refresh", "schedule": "0 1 * * *" }
+    { "path": "/api/liveMetrics?org=consol&mode=refresh", "schedule": "0 1 * * *" },
+    { "path": "/api/liveMetrics?org=exmod&mode=refresh", "schedule": "30 21 * * *" },
+    { "path": "/api/liveMetrics?org=exmod&mode=refresh", "schedule": "30 0 * * *" }
   ],
   "functions": {
     "api/npdCronRefreshPark.js": {

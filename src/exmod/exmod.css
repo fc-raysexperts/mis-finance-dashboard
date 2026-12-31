@@ -1,0 +1,72 @@
+/* Ex-Modules tab (new file - App.css is not touched). Reuses the dashboard's own table classes (tbl-wrap, annual-*, col-num, subtab-btn, refresh-btn). */
+.exm { display: flex; flex-direction: column; gap: 14px; }
+
+.exm-top {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 18px; box-shadow: 0 2px 8px rgba(0,0,0,.07);
+}
+.exm-title { font-size: 17px; font-weight: 800; color: #1e3a5f; }
+.exm-subtitle { font-size: 12px; color: #64748b; margin-top: 2px; }
+.exm-chip {
+  background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; border-radius: 999px;
+  padding: 3px 12px; font-size: 11.5px; font-weight: 700; white-space: nowrap;
+}
+.exm-top-right { margin-left: auto; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.exm-status { font-size: 12px; color: #64748b; }
+/* the dashboard's refresh button is styled for the dark header: give it the same look on white */
+.exm-refresh { background: #2563eb; color: #fff; border: 1px solid #2563eb; }
+.exm-refresh:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+
+.exm-note { padding: 8px 14px; border-radius: 8px; font-size: 12.5px; line-height: 1.5; border: 1px solid; }
+.exm-info { background: #eff6ff; color: #1e3a5f; border-color: #bfdbfe; }
+.exm-ok   { background: #f0fdf4; color: #166534; border-color: #bbf7d0; }
+.exm-warn { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+.exm-err  { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
+
+/* tables */
+.exm-tbl table { table-layout: fixed; }
+.exm-tbl th.exm-lbl { width: 25%; text-align: left; }
+.exm-tbl td.exm-lbl { font-size: 12px; }
+.exm-tbl th.col-num { width: auto; }
+.exm-th-sub { font-size: 9.5px; font-weight: 600; text-transform: none; letter-spacing: 0; opacity: .85; margin-top: 1px; }
+.exm-tbl th.exm-proj-hd { background: rgba(251,191,36,.28); color: #fde68a; }
+.exm-na { color: #94a3b8; }
+.exm-tot { background: #fefce8; font-weight: 700; color: #92400e; }
+
+.exm-head td { font-size: 12px; color: #475569; }
+.exm-head td.exm-lbl { padding-left: 18px; }
+.exm-books td { font-weight: 700; background: #f8fafc; color: #0f172a; border-top: 1px solid #cbd5e1; }
+.exm-less td { color: #9a3412; background: #fff7ed; font-weight: 600; }
+.exm-ex td { font-weight: 800; background: #ecfdf5; color: #065f46; border-top: 1.5px solid #6ee7b7; }
+.exm-ex td.exm-tot { background: #d1fae5; }
+.exm-profit td { font-weight: 800; background: linear-gradient(90deg, #dbeafe, #e0e7ff); color: #1e3a5f; border-top: 2px solid #93c5fd; }
+.exm-pct td { font-size: 12px; font-style: italic; color: #475569; }
+.exm-pct.exm-ex td { color: #065f46; font-style: italic; font-weight: 700; }
+
+/* projection assumption */
+.exm-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 18px; box-shadow: 0 2px 8px rgba(0,0,0,.06); display: flex; flex-direction: column; gap: 10px; }
+.exm-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.exm-link { background: none; border: 1px solid #93c5fd; color: #1d4ed8; border-radius: 6px; padding: 3px 10px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.exm-link:hover { background: #eff6ff; }
+.exm-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.exm-input { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+.exm-input-hd { font-size: 13px; font-weight: 700; color: #1e3a5f; margin-bottom: 6px; }
+.exm-input-hd span { font-size: 11px; font-weight: 600; color: #92400e; margin-left: 6px; }
+.exm-input label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #475569; }
+.exm-input input { width: 90px; padding: 5px 8px; border: 1.5px solid #93c5fd; border-radius: 6px; font-size: 13px; font-weight: 700; color: #1e3a5f; background: #fff; }
+.exm-input-ft { font-size: 11.5px; color: #475569; margin-top: 6px; line-height: 1.45; }
+.exm-small { font-size: 12px; color: #475569; line-height: 1.6; }
+.exm-small p { margin: 0 0 8px; }
+.exm-small code { font-size: 10.5px; color: #64748b; }
+.exm-small ul { margin: 4px 0 8px 18px; padding: 0; }
+
+.exm-month-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.exm-pills { display: flex; gap: 6px; }
+.exm-details { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 18px; font-size: 13px; }
+.exm-details summary { cursor: pointer; font-weight: 700; color: #1e3a5f; }
+
+@media (max-width: 720px) {
+  .exm-top-right { margin-left: 0; width: 100%; }
+  .exm-tbl { overflow-x: auto; }
+  .exm-tbl table { min-width: 760px; }
+}
