@@ -51,14 +51,16 @@ export function moduleCostByMonth(doc, months) {
   const byMonth = {};
   const warnings = [];
   const saved = (doc && doc.months) || {};
-  const openingStock = doc && doc.opening && typeof doc.opening.stock === 'number'
+  // a stock reading that came back with no item rows at all is a failed read, never "stock 0" (the company holds thousands of stock items)
+  const readable = (rec) => !!rec && typeof rec.stock === 'number' && !(typeof rec.rows === 'number' && rec.rows === 0);
+  const openingStock = doc && doc.opening && readable(doc.opening)
     ? doc.opening.stock
     : (typeof OPENING_STOCK_OVERRIDE === 'number' ? OPENING_STOCK_OVERRIDE : null);
   let prevClose = openingStock;
   months.forEach((m, i) => {
     const s = saved[m.key] || {};
     const purchases = typeof s.purchases === 'number' ? s.purchases : null;
-    const closeStock = typeof s.stockEnd === 'number' ? s.stockEnd : null;
+    const closeStock = typeof s.stockEnd === 'number' && !(typeof s.stockRows === 'number' && s.stockRows === 0) ? s.stockEnd : null;
     const openStock = prevClose;
     const missing = [];
     if (purchases === null) missing.push('purchases');
@@ -68,7 +70,12 @@ export function moduleCostByMonth(doc, months) {
     const cost = ok ? purchases + openStock - closeStock : null;
     byMonth[m.key] = { purchases, openStock, closeStock, cost, ok, missing, running: !!m.running, fetchedAt: s.fetchedAt || null, warnings: s.warnings || [] };
     prevClose = closeStock;       // a gap in the chain makes the next month unknown too (no guessing)
-    if (ok && cost < 0) warnings.push(`${m.label} ${m.year}: module cost is negative (${Math.round(cost).toLocaleString('en-IN')}) - stock rose by more than the purchases; check the stock valuation.`);
+    if (ok && cost < 0) {
+      const negStock = openStock < 0 || closeStock < 0;
+      warnings.push(negStock
+        ? `${m.label} ${m.year}: module cost is negative (${Math.round(cost).toLocaleString('en-IN')}) because Zoho showed negative module stock around then (modules invoiced before their purchase bills were posted). It evens out against the neighbouring months.`
+        : `${m.label} ${m.year}: module cost is negative (${Math.round(cost).toLocaleString('en-IN')}) - stock rose by more than the purchases; check the stock valuation.`);
+    }
   });
   const first = months[0];
   if (first && byMonth[first.key].ok && openingStock === 0 && byMonth[first.key].closeStock > 0) {
@@ -103,10 +110,13 @@ export function buildActualYear({ fy, revData, expData, visMo, byMonth }) {
   const rows = visMo.map(m => {
     const b = booksMonth(revData, expData, m.idx);
     const c = byMonth[monthKey(fy, m.idx)] || { ok: false, missing: ['not loaded yet'] };
-    const cost = c.ok ? c.cost : null;
+    // a month in which the books show nothing at all but the module cost is not nil: the P&L figures have not loaded, so nothing is derived
+    const booksMissing = c.ok && b.rev === 0 && b.exp === 0 && Math.abs(c.cost) > 0.5;
+    const cost = c.ok && !booksMissing ? c.cost : null;
     return {
       idx: m.idx, label: m.label, ...b,
-      moduleCost: cost, purchases: c.purchases ?? null, openStock: c.openStock ?? null, closeStock: c.closeStock ?? null, ok: !!c.ok, missing: c.missing || [], running: !!c.running,
+      moduleCost: cost, purchases: c.purchases ?? null, openStock: c.openStock ?? null, closeStock: c.closeStock ?? null, ok: !!c.ok && !booksMissing, booksMissing,
+      missing: booksMissing ? ['books (P&L figures) for this month have not loaded'] : (c.missing || []), running: !!c.running,
       revEx: cost === null ? null : b.rev - cost,
       opexEx: cost === null ? null : b.opex - cost,
       expEx: cost === null ? null : b.exp - cost,
@@ -124,7 +134,9 @@ export function buildActualYear({ fy, revData, expData, visMo, byMonth }) {
   total.expEx = complete ? total.exp - total.moduleCost : null;
   total.opexEx = complete ? total.opex - total.moduleCost : null;
   const missingMonths = rows.filter(r => !r.ok).map(r => r.label);
-  return { fy, rows, total, complete, missingMonths, months: rows.length };
+  // the whole year shows no revenue and no expenses: the live P&L figures have not reached this browser (nothing should be derived from that)
+  const booksEmpty = rows.length > 0 && rows.every(r => r.rev === 0 && r.exp === 0);
+  return { fy, rows, total, complete, missingMonths, months: rows.length, booksEmpty, booksMissingMonths: rows.filter(r => r.booksMissing).map(r => r.label) };
 }
 
 export const pct = (a, b) => (b && isFinite(a / b) ? (a / b) * 100 : null);
@@ -203,6 +215,31 @@ export function parseModel(fp) {
   } catch (e) {
     return { ok: false, reason: String(e && e.message ? e.message : e) };
   }
+}
+
+// Context only: the group's revenue from operations as headlined on the model's Dashboard sheet (all four companies, inter-company removed).
+// Returns { FY27: 736.1, ... } or null when the sheet / row is not found.
+export function parseGroupRevenue(fp) {
+  try {
+    const sheet = (fp.sheets || []).find(s => s.name === 'Dashboard');
+    if (!sheet) return null;
+    const cells = sheet.cells || {};
+    const rowNos = Object.keys(cells).map(Number).sort((a, b) => a - b);
+    const cell = (r, c) => { const it = (cells[r] || []).find(x => x[0] === c); return it ? it[1] : undefined; };
+    const text = (r, c) => String(cell(r, c) == null ? '' : cell(r, c)).trim();
+    const head = rowNos.find(r => text(r, 1) === 'Consolidated headline numbers');
+    if (!head) return null;
+    const rr = rowNos.find(r => r > head && text(r, 1) === 'Revenue from operations');
+    if (!rr) return null;
+    const out = {};
+    for (let c = 2; c <= (sheet.cols || 12); c++) {
+      const m = /^(\d{4})-(\d{2})/.exec(text(head, c));
+      if (!m) continue;
+      const v = modelNumber(cell(rr, c));
+      if (v !== null) out[`FY${m[2]}`] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  } catch { return null; }
 }
 
 // One projected year. perMwCr = module cost per MW installed (INR Cr). All results in INR Cr.

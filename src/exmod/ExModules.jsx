@@ -4,7 +4,7 @@ import { REV_STRUCTURE, EXP_STRUCTURE, FY_CONFIG } from '../data/structure.js';
 import { getRevData, getExpData, hydrateLiveCache } from '../data/dataService.js';
 import fp from '../data/fpData.json';
 import { MODULE_ITEMS, MODULE_ITEM_IDS, FIRST_FY, AT_COST_NOTE } from './moduleItems.js';
-import { exModMonths, moduleCostByMonth, buildActualYear, headMonth, parseModel, projectYear, pct, openingDate } from './exModCalc.js';
+import { exModMonths, moduleCostByMonth, buildActualYear, headMonth, parseModel, parseGroupRevenue, projectYear, pct, openingDate } from './exModCalc.js';
 import { peekExMod, refreshExModData } from './exModData.js';
 import './exmod.css';
 
@@ -73,10 +73,24 @@ export default function ExModules() {
   const months = useMemo(() => exModMonths(today, FIRST_FY), [today]);
   const cost = useMemo(() => moduleCostByMonth(doc || {}, months), [doc, months]);
   const actualCfg = useMemo(() => FY_CONFIG.filter(f => Number(f.id.slice(2)) >= Number(FIRST_FY.slice(2))), []);
-  const years = useMemo(() => actualCfg.map(f => {
+  // Worked out on EVERY render (it is only a few hundred additions): the live books fill in after the tab has opened, and a cached result
+  // would keep showing the empty figures from before they arrived (this was the "FY 27 shows 0" fault of the first release).
+  void tick;
+  const years = actualCfg.map(f => {
     const rev = getRevData(f.id), exp = getExpData(f.id);
     return { cfg: f, revData: rev.data, expData: exp.data, visMo: rev.visMo, ...buildActualYear({ fy: f.id, revData: rev.data, expData: exp.data, visMo: rev.visMo, byMonth: cost.byMonth }) };
-  }), [actualCfg, cost, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
+  // Watch the dashboard's live figures while this tab is open: when they change (first load, safety-net refresh, "Refresh Live Data"), redraw.
+  useEffect(() => {
+    const sig = () => actualCfg.map(f => {
+      const r = getRevData(f.id), e = getExpData(f.id);
+      const sum = (o) => Object.values(o || {}).reduce((q, a) => q + (Array.isArray(a) ? a.reduce((t, v) => t + (Number(v) || 0), 0) : 0), 0);
+      return `${r.visMo.length}:${Math.round(sum(r.data))}:${Math.round(sum(e.data))}`;
+    }).join('|');
+    let last = sig();
+    const id = setInterval(() => { const now = sig(); if (now !== last) { last = now; setTick(t => t + 1); } }, 2000);
+    return () => clearInterval(id);
+  }, [actualCfg]);
   const runYear = years[years.length - 1];
   const runN = Number(runYear.fy.slice(2));
   const shownFy = selFy && years.find(y => y.fy === selFy) ? selFy : runYear.fy;
@@ -84,6 +98,7 @@ export default function ExModules() {
 
   /* ── projections ──────────────────────────────────────────────────────────────────────────── */
   const model = useMemo(() => parseModel(fp), []);
+  const groupRev = useMemo(() => parseGroupRevenue(fp), []);
   const projIds = model.ok ? [1, 2, 3].map(k => `FY${runN + k}`).filter(id => model.years[id]) : [];
   const perMwOf = (id) => (typeof perMw[id] === 'number' && perMw[id] >= 0 ? perMw[id] : DEFAULT_PER_MW);
   const setPer = (id, v) => { const n = { ...perMw, [id]: v }; setPerMw(n); savePerMw(n); };
@@ -110,9 +125,16 @@ export default function ExModules() {
   projected.forEach(p => addModelCol(p, `FY ${p.fy.slice(2)}`, 'projected', 'proj'));
 
   /* ── notices ──────────────────────────────────────────────────────────────────────────────── */
-  const loaded = months.filter(m => doc && doc.months && doc.months[m.key] && typeof doc.months[m.key].purchases === 'number' && typeof doc.months[m.key].stockEnd === 'number').length;
+  const loaded = months.filter(m => doc && doc.months && doc.months[m.key] && typeof doc.months[m.key].purchases === 'number' && typeof doc.months[m.key].stockEnd === 'number' && doc.months[m.key].stockRows !== 0).length;
   const notices = [];
   if (loadErr) notices.push({ lvl: 'err', text: `The saved module figures could not be read (${loadErr}).` });
+  if (doc && doc.outdated) notices.push({ lvl: 'warn', text: 'The saved module figures are from the first release and are being rebuilt (their stock figures were wrong). Press "Refresh module data" - it reads Zoho in a few rounds.' });
+  years.forEach(yr => {
+    if (yr.booksEmpty && yr.fy === runYear.fy) notices.push({ lvl: 'err', text: `The live ${`FY ${yr.fy.slice(2)}`} books (revenue and expenses from the P&L Statement tab) have not loaded in this browser yet, so nothing excluding modules can be worked out for it. Wait a few seconds; if this stays, press "Refresh Live Data" at the top of the page or reload the page.` });
+    else if (yr.booksMissingMonths && yr.booksMissingMonths.length) notices.push({ lvl: 'warn', text: `FY ${yr.fy.slice(2)}: the books show nothing for ${yr.booksMissingMonths.join(', ')} although there is module cost, so those months are left out until the live figures load.` });
+    if (yr.complete && yr.total.revEx !== null && yr.total.revEx <= 0) notices.push({ lvl: 'err', text: `FY ${yr.fy.slice(2)}: module cost is larger than the whole revenue - that cannot be right, so check the module stock figures before using this year.` });
+    else if (yr.complete && yr.total.revEx !== null && yr.total.rev > 0 && yr.total.moduleCost / yr.total.rev > 0.85) notices.push({ lvl: 'warn', text: `FY ${yr.fy.slice(2)}: modules are ${Math.round(yr.total.moduleCost / yr.total.rev * 100)}% of the revenue - unusually high; check the module stock figures.` });
+  });
   if (doc && doc.connected === false) notices.push({ lvl: 'warn', text: 'The saved-data store (Upstash) is not connected, so no module figures can be shown.' });
   if (doc && doc.lastRun && doc.lastRun.errors && doc.lastRun.errors.length) notices.push({ lvl: 'err', text: `The last refresh (${hhmm(doc.lastRun.at)}) hit a problem: ${doc.lastRun.errors.slice(0, 2).join(' | ')}` });
   if (doc && loaded < months.length) notices.push({ lvl: 'warn', text: `Module figures are saved for ${loaded} of ${months.length} months so far. Months without them show "–", and the "excluding modules" totals appear only for years where every month is available. Press Refresh, or wait for the nightly run.` });
@@ -136,6 +158,12 @@ export default function ExModules() {
   }
   if (doc && tagUnchecked > 0 && tagUnchecked === loaded && loaded > 0) notices.push({ lvl: 'info', text: 'The tag cross-check could not be run (Zoho did not apply the tag filter), so the module list has not been cross-checked against Zoho\'s tags.' });
   if (!model.ok) notices.push({ lvl: 'warn', text: `The projection could not be built: ${model.reason}.` });
+  if (model.ok && projected.length) {
+    const mwPath = [modelRun && { fy: runYear.fy, mw: modelRun.mw }, ...projected.map(p => ({ fy: p.fy, mw: p.mw }))].filter(Boolean).map(x => `FY ${x.fy.slice(2)}: ${x.mw.toFixed(0)} MW`).join(' → ');
+    const revPath = (groupRev ? [runYear.fy, ...projected.map(p => p.fy)].filter(id => groupRev[id] !== undefined).map(id => `FY ${id.slice(2)}: ₹${Math.round(groupRev[id]).toLocaleString('en-IN')} Cr`).join(' → ') : '');
+    const rpelPath = [modelRun && { fy: runYear.fy, rev: modelRun.rev }, ...projected.map(p => ({ fy: p.fy, rev: p.rev }))].filter(Boolean).map(x => `FY ${x.fy.slice(2)}: ₹${Math.round(x.rev)} Cr`).join(' → ');
+    notices.push({ lvl: 'info', text: `Basis of the projection: the model's "RPEL Standalone" sheet (${model.version}) - the company these books belong to. In that sheet RPEL's solar EPC volume falls as the large orders in hand are completed and new orders come in more slowly (${mwPath}), so RPEL's revenue in the model goes ${rpelPath}. That is the model's own assumption, not a calculation on this tab.${revPath ? ` The group's revenue in the same model rises (${revPath}) only because of BESS container sales by RPE Technologies - a different company, not part of these books.` : ''}` });
+  }
   projected.forEach(p => { if (p.modulesExceedDirect) notices.push({ lvl: 'warn', text: `FY ${p.fy.slice(2)}: the module cost entered is more than the model's direct costs - check the cost per MW.` }); });
 
   /* ── monthly table of the chosen year ─────────────────────────────────────────────────────── */
@@ -200,7 +228,7 @@ export default function ExModules() {
       <div className="exm-top">
         <div>
           <div className="exm-title">Revenue &amp; Expenses excluding Modules</div>
-          <div className="exm-subtitle">Actuals from {FIRST_FY.replace('FY', 'FY ')} · projections from the group model{model.ok ? ` (${model.version}, ${model.date})` : ''}</div>
+          <div className="exm-subtitle">Actuals from {FIRST_FY.replace('FY', 'FY ')} · projections from the RPEL standalone sheet of the group model{model.ok ? ` (${model.version}, ${model.date})` : ''}</div>
         </div>
         <span className="exm-chip">modules at cost (assumption)</span>
         <div className="exm-top-right">

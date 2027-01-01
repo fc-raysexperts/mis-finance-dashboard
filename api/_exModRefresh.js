@@ -149,43 +149,67 @@ export async function fetchTagCheck({ H, ORG, from, to, fetchJson, pause }) {
 
 /* ── Zoho: module stock at a date ───────────────────────────────────────────────────────────────────────────── */
 
-// Pure: one page of the inventory valuation -> { value, matched, rows, withId, groups }
-export function valuationPage(d) {
-  const groups = (d && d.inventory_valuation) || [];
-  let value = 0, matched = 0, rows = 0, withId = 0;
-  for (const g of groups) {
-    for (const it of (g && g.item_details) || []) {
-      rows++;
-      const id = String(it.item_id !== undefined ? it.item_id : (it.id !== undefined ? it.id : '')).trim();
-      if (id) withId++;
-      if (id && MODULE_SET.has(id)) { value += num(it.asset_value); matched++; }
-    }
+// Pure: one page of the inventory valuation -> { value, qty, matched, rows, withId, groups }
+// The real shape (captured from Zoho Books India, Jan 2027) is  inventory_valuation[0].inventory_valuation[]  with one row per item:
+//   { item_id, item_name, sku, asset_value, quantity_available, ... }
+// Older / other shapes are still accepted: rows under "item_details", or rows sitting directly in the top-level list.
+export function valuationRows(d) {
+  const rows = [];
+  const top = (d && d.inventory_valuation) || [];
+  for (const g of Array.isArray(top) ? top : []) {
+    if (!g || typeof g !== 'object') continue;
+    if (Array.isArray(g.inventory_valuation)) rows.push(...g.inventory_valuation);
+    else if (Array.isArray(g.item_details)) rows.push(...g.item_details);
+    else if (g.item_id !== undefined || g.id !== undefined) rows.push(g);
   }
-  return { value, matched, rows, withId, groups: groups.length };
+  return { rows, groups: Array.isArray(top) ? top.length : 0 };
 }
 
-// Same call as api/zoho.js fetchInventoryValuation (so the figures agree with the P&L's inventory line), but kept per item id.
+export function valuationPage(d) {
+  const { rows: list, groups } = valuationRows(d);
+  let value = 0, qty = 0, matched = 0, rows = 0, withId = 0;
+  for (const it of list) {
+    rows++;
+    const id = String(it.item_id !== undefined ? it.item_id : (it.id !== undefined ? it.id : '')).trim();
+    if (id) withId++;
+    if (id && MODULE_SET.has(id)) {
+      value += num(it.asset_value !== undefined ? it.asset_value : it.inventory_asset_value);
+      qty += num(it.quantity_available !== undefined ? it.quantity_available : it.stock_on_hand);
+      matched++;
+    }
+  }
+  return { value, qty, matched, rows, withId, groups };
+}
+
+// Zoho's inventory valuation as at a date, added up over the module item ids only.
+// An empty report is an ERROR, never "stock 0": the company holds thousands of stock items, so zero rows means the read failed.
 export async function fetchModuleStock({ H, ORG, asOf, fetchJson, pause }) {
-  let value = 0, matched = 0, rows = 0, withId = 0, groups = 0;
+  let value = 0, qty = 0, matched = 0, rows = 0, withId = 0, groups = 0, declared = null, lastShape = '';
   for (let page = 1; ; page++) {
     const url = `${ZB}/reports/inventoryvaluation?${ORG}&filter_by=TransactionDate.CustomDate&to_date=${asOf}&usestate=true&response_option=1&page=${page}&per_page=200`;
     const d = await fetchJson(url, H);
     if (d.code !== undefined && d.code !== 0) throw new Error(`inventory valuation as at ${asOf}: Zoho said "${d.message || d.code}"`);
     const p = valuationPage(d);
-    value += p.value; matched += p.matched; rows += p.rows; withId += p.withId; groups = Math.max(groups, p.groups);
-    if (!(d.page_context && d.page_context.has_more_page)) break;
+    lastShape = `response keys ${JSON.stringify(Object.keys(d || {}).slice(0, 6))}, first group keys ${JSON.stringify(Object.keys(((d && d.inventory_valuation) || [])[0] || {}).slice(0, 6))}`;
+    value += p.value; qty += p.qty; matched += p.matched; rows += p.rows; withId += p.withId; groups = Math.max(groups, p.groups);
+    const pc = d.page_context || {};
+    if (declared === null && Number.isFinite(Number(pc.total))) declared = Number(pc.total);
+    if (!pc.has_more_page) break;
     if (page >= 60) throw new Error(`inventory valuation as at ${asOf}: more than 60 pages - stopped so that a partial figure is never saved`);
     await pause();
   }
-  if (rows > 0 && withId === 0) throw new Error(`inventory valuation as at ${asOf}: the rows carry no item id, so module stock cannot be told apart`);
+  if (rows === 0) throw new Error(`inventory valuation as at ${asOf}: Zoho returned no item rows at all (groups: ${groups}; ${lastShape}) - module stock cannot be read, so it is NOT treated as zero`);
+  if (withId === 0) throw new Error(`inventory valuation as at ${asOf}: the rows carry no item id, so module stock cannot be told apart`);
+  if (declared !== null && declared !== rows) throw new Error(`inventory valuation as at ${asOf}: read ${rows} item rows but Zoho says there are ${declared} - a page is missing, so the figure is not saved`);
   const warnings = [];
-  if (groups > 1) warnings.push(`the inventory valuation came in ${groups} groups; all were added up`);
-  return { stock: r2(value), items: matched, rows, warnings };
+  if (matched === 0) warnings.push(`none of the ${MODULE_SET.size} module items appears in the inventory valuation as at ${asOf} (${rows} items read)`);
+  return { stock: r2(value), qty: Math.round(qty), items: matched, rows, warnings };
 }
 
 /* ── the refresh ────────────────────────────────────────────────────────────────────────────────────────────── */
 
-const emptyDoc = () => ({ version: 1, opening: null, months: {}, lastRun: null, savedAt: null });
+const DOC_VERSION = 2;                   // 2 = stock read from the corrected valuation shape; a version-1 copy held stock zeros and is read again
+const emptyDoc = () => ({ version: DOC_VERSION, opening: null, months: {}, lastRun: null, savedAt: null });
 const monthDone = (rec) => !!rec && typeof rec.purchases === 'number' && typeof rec.stockEnd === 'number';
 
 // What still needs reading, oldest first. mode: 'cron' | 'manual'. Pure, for tests.
@@ -212,7 +236,8 @@ export async function refreshExMod({ redis, H, ORG, today = istTodayISO(), nowMs
   const budget = budgetMs || (mode === 'manual' ? MANUAL_BUDGET_MS : CRON_BUDGET_MS);
   const started = Date.now();
   const months = exModMonths(today, FIRST_FY);
-  const doc = { ...emptyDoc(), ...((await redis.get(KEY_DATA).catch(() => null)) || {}) };
+  const saved = (await redis.get(KEY_DATA).catch(() => null)) || {};
+  const doc = saved.version === DOC_VERSION ? { ...emptyDoc(), ...saved } : emptyDoc();   // an older copy is dropped: its stock figures were zeros
   doc.months = { ...(doc.months || {}) };
 
   const work = planWork(doc, months, nowMs, { mode, force });
@@ -228,7 +253,7 @@ export async function refreshExMod({ redis, H, ORG, today = istTodayISO(), nowMs
       if (w.type === 'opening') {
         const asOf = openingDate(FIRST_FY);
         const s = await fetchModuleStock({ H, ORG, asOf, fetchJson, pause });
-        doc.opening = { asOf, stock: s.stock, items: s.items, rows: s.rows, warnings: s.warnings, fetchedAt: new Date().toISOString() };
+        doc.opening = { asOf, stock: s.stock, qty: s.qty, items: s.items, rows: s.rows, warnings: s.warnings, fetchedAt: new Date().toISOString() };
         processed.push('opening');
       } else {
         const m = w.m;
@@ -240,7 +265,7 @@ export async function refreshExMod({ redis, H, ORG, today = istTodayISO(), nowMs
         doc.months[m.key] = {
           fy: m.fy, idx: m.idx, from: m.start, to: m.asOf, running: !!m.running,
           purchases: p.purchases, purchaseRows: p.purchaseRows,
-          stockEnd: s.stock, stockAsOf: m.asOf, stockItems: s.items, stockRows: s.rows,
+          stockEnd: s.stock, stockQty: s.qty, stockAsOf: m.asOf, stockItems: s.items, stockRows: s.rows,
           tag, warnings: [...p.warnings, ...s.warnings], fetchedAt: new Date().toISOString(),
         };
         processed.push(m.key);
@@ -274,7 +299,9 @@ export async function handleExModRequest(req, res, { getRedis, requireCronAuth }
       const redis = await getRedis();
       let doc = null;
       if (redis) { try { doc = await redis.get(KEY_DATA); } catch { doc = null; } }
-      return res.status(200).json({ connected: !!redis, today: istTodayISO(), moduleItems: MODULE_ITEM_IDS.length, ...emptyDoc(), ...(doc || {}) });
+      const fresh = doc && doc.version === DOC_VERSION;
+      // a copy saved by the first release (version 1) holds stock zeros - it is never shown; the next refresh rebuilds it
+      return res.status(200).json({ connected: !!redis, today: istTodayISO(), moduleItems: MODULE_ITEM_IDS.length, ...emptyDoc(), ...(fresh ? doc : {}), ...(doc && !fresh ? { outdated: true } : {}) });
     }
 
     if (mode === 'probe') {
