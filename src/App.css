@@ -480,10 +480,15 @@ tr.head-group-end td {
 }
 
 .investor-month-notes {
-  display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px;
+  display: flex; flex-direction: column; gap: 6px; margin-top: 8px;
   padding: 8px 4px 0; border-top: 1px dashed #e2e8f0;
 }
-.investor-month-note { font-size: 11px; color: #64748b; }
+/* 6 months per row: Apr-Sep on the first row, Oct-Mar on the second. Each note wraps inside its own column on narrower
+   screens, and only on phones does the row drop to 3 columns. */
+.investor-month-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px 16px; }
+.investor-month-note { font-size: 11px; color: #64748b; white-space: nowrap; }
+@media (max-width: 1200px) { .investor-month-note { white-space: normal; } }
+@media (max-width: 720px)  { .investor-month-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 .money-breakdown { display: flex; flex-direction: column; gap: 10px; }
 .money-row { display: flex; align-items: center; gap: 10px; }
@@ -756,7 +761,8 @@ tr.head-group-end td {
 .ch-foot { font-size: 11.5px; color: #64748b; line-height: 1.5; }
 .ch-msg { font-size: 12.5px; font-weight: 600; color: #166534; background: #dcfce7; border: 1px solid #86efac; border-radius: 8px; padding: 8px 12px; }
 .ch-msg-bad { color: #991b1b; background: #fee2e2; border-color: #fca5a5; }
-.ch-draft { font-size: 12.5px; color: #78350f; background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 10px 14px; line-height: 1.5; }
+/* the draft note on the Mitigants tab is information, not a warning, so it is green like the year-to-date note */
+.ch-draft { font-size: 12.5px; color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; border-left: 4px solid #10b981; border-radius: 8px; padding: 10px 14px; line-height: 1.5; }
 .ch-filters { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 12px; font-weight: 600; color: #475569; }
 .ch-count { margin-left: auto; font-weight: 500; color: #94a3b8; }
 .ch-table-wrap { overflow-x: auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; }
@@ -784,7 +790,8 @@ tr.head-group-end td {
   background: #eff6ff; border: 1px solid #bfdbfe; border-left: 4px solid #3b82f6;
   border-radius: 10px; padding: 9px 14px; font-size: 12px; color: #1e3a5f; line-height: 1.5;
 }
-.fm-period-note.partial { background: #fffbeb; border-color: #fde68a; border-left-color: #f59e0b; color: #78350f; }
+/* the year-to-date / part-year note is information, not a warning, so it is green (the amber style is kept for the real warnings below) */
+.fm-period-note.partial { background: #ecfdf5; border-color: #a7f3d0; border-left-color: #10b981; color: #065f46; }
 .fm-source { font-size: 11px; color: #64748b; padding: 0 4px; }
 .fm-empty { padding: 28px 22px; text-align: center; color: #475569; font-size: 13px; }
 .fm-note { font-size: 11px; color: #64748b; line-height: 1.55; margin-top: 10px; padding: 0 4px; }

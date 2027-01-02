@@ -40,6 +40,8 @@ export function loadObSaved() {
       invoiced: d.invoiced || {},
       missingBatches: Array.isArray(d.missing_batches) ? d.missing_batches : null, // null = server did not say
       totalBatches: d.total_batches || 8,
+      savedAt: d.saved_at || null,          // when the newest figures were saved (the last nightly run)
+      oldestAt: d.oldest_at || null,        // the oldest "latest save" of any project (shows if a project was left behind)
       at: Date.now(),
     };
     return obMemo;

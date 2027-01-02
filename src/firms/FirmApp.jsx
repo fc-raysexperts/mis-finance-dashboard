@@ -180,7 +180,7 @@ export default function FirmApp({ firmKey, firmSwitcher }) {
       <main className="app-main">{body()}</main>
 
       <footer className="app-footer">
-        Values in Indian format · Cr = Crores · L = Lakhs · {model && model.consolidated ? 'Consolidated Data (the four firms added together, trade between them removed) · RPEL as on its own screen, the other three Unaudited · Zoho Books' : `${firm.name} · Unaudited · Zoho Books`}
+        Values in Indian format · Cr = Crores · L = Lakhs · {model && model.consolidated ? 'Consolidated MIS (the four firms added together, trade between them removed) · RPEL as on its own screen, the other three Unaudited · Zoho Books' : `${firm.name} · Unaudited · Zoho Books`}
       </footer>
 
       {showCredits && (

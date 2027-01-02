@@ -5,8 +5,14 @@ import { getRevData, getExpData } from '../data/dataService.js';
 import { computeTotals } from '../data/quarterUtils.js';
 import { loadInvestorData, saveInvestorData, DEFAULTS } from '../data/investorData.js';
 import { GenericBarChart } from './Charts.jsx';
+import OBParkChart from './OBParkChart.jsx';
 import { downloadOrderBookSheet } from '../orderBookExport.js';
 import { getObMemo, loadObSaved, mergeIntoObMemo, isFresh } from '../data/savedTabData.js';
+
+// "2 Jan 2027, 06:35 am" in Indian time - the same wording as the New Park Development tab.
+const fmtIst = (iso) => new Date(iso).toLocaleString('en-IN', {
+  timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
 
 export default function Outlook() {
   const [editMode, setEditMode] = useState(false);
@@ -32,6 +38,9 @@ export default function Outlook() {
   const ALL_BATCHES = Array.from({ length: TOTAL_BATCHES }, (_, i) => i + 1);
   const [invoiced, setInvoiced] = useState(() => getObMemo()?.invoiced || {});
   const [invoicedLoading, setInvoicedLoading] = useState(() => !getObMemo());
+  // When the saved figures were last written (the nightly run, or the "Refresh OB Data" button) - shown under the heading.
+  const [savedAt, setSavedAt] = useState(() => getObMemo()?.savedAt || null);
+  const [oldestAt, setOldestAt] = useState(() => getObMemo()?.oldestAt || null);
   const [healTotal, setHealTotal] = useState(0); // batches the background fill-in has to do (0 = nothing to fill / not known yet)
   const [invoicedBatchesDone, setInvoicedBatchesDone] = useState(0);
   const [invoicedRetrying, setInvoicedRetrying] = useState(0); // batches left in the retry pass
@@ -73,12 +82,13 @@ export default function Outlook() {
     (async () => {
       // 1. The saved copy: from memory if it is already here and recent, else one read.
       let memo = getObMemo();
-      if (memo) setInvoiced(prev => ({ ...prev, ...memo.invoiced }));
+      if (memo) { setInvoiced(prev => ({ ...prev, ...memo.invoiced })); setSavedAt(memo.savedAt || null); setOldestAt(memo.oldestAt || null); }
       if (!isFresh(memo)) {
         try {
           memo = await loadObSaved();
           if (cancelled) return;
           setInvoiced(prev => ({ ...prev, ...memo.invoiced }));
+          setSavedAt(memo.savedAt || null); setOldestAt(memo.oldestAt || null);
         } catch { if (cancelled) return; /* could not read it: fall back to filling everything below */ }
       }
 
@@ -100,7 +110,7 @@ export default function Outlook() {
       );
       // 3. Re-read what is saved now, so the remembered copy is accurate for the next visit.
       if (cancelled) return;
-      try { const fresh = await loadObSaved(); if (!cancelled) setInvoiced(prev => ({ ...prev, ...fresh.invoiced })); } catch { /* the per-batch merge above already holds the figures */ }
+      try { const fresh = await loadObSaved(); if (!cancelled) { setInvoiced(prev => ({ ...prev, ...fresh.invoiced })); setSavedAt(fresh.savedAt || null); setOldestAt(fresh.oldestAt || null); } } catch { /* the per-batch merge above already holds the figures */ }
       if (!cancelled) setInvoicedLoading(false);
     })();
     return () => { cancelled = true; };
@@ -129,6 +139,7 @@ export default function Outlook() {
     try {
       const fresh = await loadObSaved();
       setInvoiced(prev => ({ ...prev, ...fresh.invoiced }));
+      setSavedAt(fresh.savedAt || null); setOldestAt(fresh.oldestAt || null);
     } catch { /* the per-batch cache writes already happened regardless */ }
     setObRefreshing(false);
   }
@@ -259,6 +270,18 @@ export default function Outlook() {
         </div>
       </div>
 
+      {/* Same line as the New Park Development tab shows: when the saved figures were written. The nightly run
+          refreshes every project, so this should read today's early morning. A second clause appears only if some
+          project is more than 2 days behind the rest, so a skipped project cannot hide behind a fresh-looking time. */}
+      {savedAt && !invoicedLoading && !obRefreshing && (
+        <div style={{ fontSize: 12, color: '#64748b', margin: '2px 2px 8px' }}>
+          Saved figures from {fmtIst(savedAt)} IST
+          {oldestAt && (Date.parse(savedAt) - Date.parse(oldestAt)) > 48 * 3600 * 1000 && (
+            <span style={{ color: '#b45309' }}> · some projects last refreshed {fmtIst(oldestAt)} IST</span>
+          )}
+        </div>
+      )}
+
       {/* ═══ ORDER BOOK SECTIONS FIRST ═══ */}
 
       {/* Only shown while the saved figures are being read for the very first time,
@@ -333,6 +356,9 @@ export default function Outlook() {
           </div>
         </div>
       </div>
+
+      {/* Park-wise view: every park's projects added together (the two government contracts are left out). */}
+      <OBParkChart rows={inv.epcRevenueRecognition} invoiced={invoiced} loading={invoicedLoading} />
 
       {/* Order Book (formerly "EPC Revenue Recognition") — full FY27 project
           log (current Order Book + already-commissioned clients). RVUNL/NTPC

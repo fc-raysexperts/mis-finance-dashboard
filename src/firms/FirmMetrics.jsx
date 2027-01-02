@@ -251,12 +251,20 @@ export default function FirmMetrics({ model, curFY }) {
       <div className="chart-card">
         <div className="chart-card-title">Month by month — {curLabel}</div>
         <FMTrendChart points={points} hasPrior={!!cumPrior} />
+        {/* Two rows of up to 6 months: Apr-Sep (first half) on top, Oct-Mar (second half) below; a month sits in the same column in both rows. */}
         <div className="investor-month-notes">
-          {series.map((s, i) => (
-            <span key={s.idx} className="investor-month-note">
-              {points[i].name}: EBITDA {fmt(s.ebitda)}{s.revenue > 0 ? ` · ${s.margin.toFixed(1)}%` : ''}
-            </span>
-          ))}
+          {[0, 1].map(half => {
+            const items = series.map((s, i) => ({ s, i })).filter(({ s }) => (s.idx < 6 ? 0 : 1) === half);
+            return items.length > 0 && (
+              <div key={half} className="investor-month-row">
+                {items.map(({ s, i }) => (
+                  <span key={s.idx} className="investor-month-note">
+                    {points[i].name}: EBITDA {fmt(s.ebitda)}{s.revenue > 0 ? ` · ${s.margin.toFixed(1)}%` : ''}
+                  </span>
+                ))}
+              </div>
+            );
+          })}
         </div>
       </div>
 

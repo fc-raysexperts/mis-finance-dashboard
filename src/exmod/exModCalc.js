@@ -1,12 +1,15 @@
 // Pure calculations for the "Ex-Modules" tab. No network, no React - used by the tab and by the tests.
 //
-// Meaning of "excluding modules" (decided by Jatin, 31 Dec 2026): modules are taken AT COST. The module cost is removed from the
-// expenses and the same amount is removed from the revenue, so the profit does not change; only the base (and so the margin) does.
+// Meaning of "excluding modules": both the module REVENUE and the module COST are removed.
+//   basis 'invoiced' (default of the tab, from 1 Jan 2027): module revenue = what Zoho shows as invoiced for modules (invoice lines tagged
+//                      Project Head = Modules + the few untagged module documents listed in moduleItems.js); module cost = purchases + stock change.
+//                      The profit on modules (revenue - cost) is removed with them, so EBITDA excluding modules = EBITDA - profit on modules.
+//   basis 'cost'     (Jatin's first decision, 31 Dec 2026): modules taken AT COST - the module cost is removed from both sides and profit does not change.
 //
 // Module cost of a month (P&L terms, the same way the dashboard treats inventory: purchases are an expense, the stock change is a separate line):
 //     module cost = module purchases of the month + stock of modules at the start of the month - stock of modules at the end of the month
 
-import { OPENING_STOCK_OVERRIDE } from './moduleItems.js';
+import { OPENING_STOCK_OVERRIDE, MODULE_EXTRA_DOCS } from './moduleItems.js';
 
 export const MONTH_LABELS = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
 export const monthKey = (fy, idx) => `${fy}-${idx}`;
@@ -84,6 +87,54 @@ export function moduleCostByMonth(doc, months) {
   return { byMonth, warnings, openingStock };
 }
 
+/* ── module revenue per month, from the saved copy ─────────────────────────────────────────────────────────── */
+
+// doc = what the server saved: { months: { 'FY26-0': { rev: { tagged } } }, extra: { docs: { 'RPE/26-27/723': { date, counted, error? } } } }
+// A month's module revenue = revenue on invoice lines tagged "Project Head = Modules" (Zoho's P&L filtered by that tag)
+//                           + the listed module documents dated in that month (counted amounts; a credit note is negative).
+// Returns { byMonth: { key: { tagged, extra, total, docs[], ok, missing[] } }, warnings[] }. Nothing is guessed: a month is `ok` only when its tagged
+// figure AND every listed document dated in it have been read.
+export function moduleRevenueByMonth(doc, months, specs = MODULE_EXTRA_DOCS) {
+  const saved = (doc && doc.months) || {};
+  const extra = doc && doc.extra && doc.extra.docs ? doc.extra.docs : {};
+  const byMonth = {};
+  const warnings = [];
+  months.forEach(m => {
+    const s = saved[m.key] || {};
+    const tagged = s.rev && typeof s.rev.tagged === 'number' ? s.rev.tagged : null;
+    const iso = `${m.year}-${pad2(m.calMonth + 1)}`;
+    const missing = [];
+    const docs = [];
+    let extraAmt = 0;
+    if (tagged === null) missing.push('revenue tagged as modules');
+    for (const spec of specs) {
+      const rec = extra[spec.number];
+      const docMonth = rec && rec.date ? String(rec.date).slice(0, 7) : spec.month;   // Zoho's own date once read, the listed month before that
+      if (docMonth !== iso) continue;
+      if (!rec || rec.error || typeof rec.counted !== 'number') { missing.push(`${spec.number} (module billing without the tag)`); continue; }
+      extraAmt += rec.counted;
+      docs.push({ number: spec.number, kind: spec.kind, amount: rec.counted, date: rec.date, taggedSkipped: rec.taggedSkipped || 0 });
+    }
+    const ok = missing.length === 0;
+    byMonth[m.key] = { tagged, extra: ok ? extraAmt : null, total: ok ? tagged + extraAmt : null, docs, ok, missing, running: !!m.running, fetchedAt: (s.rev && s.rev.fetchedAt) || null };
+  });
+  for (const spec of specs) {
+    const rec = extra[spec.number];
+    if (!rec) continue;
+    if (Array.isArray(rec.warnings)) warnings.push(...rec.warnings);
+    if (rec.staleError) warnings.push(`${spec.number}: the last re-read failed (${rec.staleError}) - the earlier reading is still used.`);
+  }
+  return { byMonth, warnings };
+}
+
+// The year's module revenue against its module cost (both removed). They should be close: modules are billed at about cost.
+export function revenueCostCheck(yr) {
+  if (!yr || !yr.complete || yr.total.moduleRev === null || yr.total.moduleRev === undefined || yr.total.moduleCost === null) return null;
+  const base = Math.abs(yr.total.moduleCost) || 1;
+  const gap = yr.total.moduleRev - yr.total.moduleCost;
+  return { gap, pct: (gap / base) * 100, big: Math.abs(gap) > Math.max(1e7, 0.03 * base) };
+}
+
 /* ── the books' own totals for a month (same arithmetic as the P&L tab) ───────────────────────────────────────── */
 
 const at = (arr, idx) => Number((arr || [])[idx]) || 0;
@@ -104,22 +155,35 @@ export function headMonth(data, subs, idx) {
   return subs.reduce((s, sub) => s + at(data && data[sub], idx), 0);
 }
 
-// One financial year of actuals. visMo = the visible months of the FY [{ idx, label }], cost = byMonth of moduleCostByMonth.
+// One financial year of actuals. visMo = the visible months of the FY [{ idx, label }], cost = byMonth of moduleCostByMonth,
+// revByMonth = byMonth of moduleRevenueByMonth (only needed for basis 'invoiced'). basis: 'cost' (default) | 'invoiced'.
 // Returns per-month rows and the year total. Year totals of the "excluding modules" figures exist only when EVERY visible month has module data.
-export function buildActualYear({ fy, revData, expData, visMo, byMonth }) {
+export function buildActualYear({ fy, revData, expData, visMo, byMonth, revByMonth, basis = 'cost' }) {
+  const invoiced = basis === 'invoiced' && !!revByMonth;
   const rows = visMo.map(m => {
     const b = booksMonth(revData, expData, m.idx);
-    const c = byMonth[monthKey(fy, m.idx)] || { ok: false, missing: ['not loaded yet'] };
-    // a month in which the books show nothing at all but the module cost is not nil: the P&L figures have not loaded, so nothing is derived
-    const booksMissing = c.ok && b.rev === 0 && b.exp === 0 && Math.abs(c.cost) > 0.5;
+    const key = monthKey(fy, m.idx);
+    const c = byMonth[key] || { ok: false, missing: ['not loaded yet'] };
+    const rv = invoiced ? (revByMonth[key] || { ok: false, missing: ['not loaded yet'] }) : null;
+    // a month in which the books show nothing at all but the module figures are not nil: the P&L figures have not loaded, so nothing is derived
+    const booksBlank = b.rev === 0 && b.exp === 0;
+    const booksMissing = booksBlank && ((c.ok && Math.abs(c.cost) > 0.5) || (!!rv && rv.ok && Math.abs(rv.total) > 0.5));
     const cost = c.ok && !booksMissing ? c.cost : null;
+    const modRev = invoiced ? (rv.ok && !booksMissing ? rv.total : null) : cost;
+    const ok = cost !== null && modRev !== null;
+    const missing = booksMissing ? ['books (P&L figures) for this month have not loaded'] : [...(c.missing || []), ...(rv && rv.missing ? rv.missing : [])];
+    const revEx = modRev === null ? null : b.rev - modRev;
+    const opexEx = cost === null ? null : b.opex - cost;
     return {
       idx: m.idx, label: m.label, ...b,
-      moduleCost: cost, purchases: c.purchases ?? null, openStock: c.openStock ?? null, closeStock: c.closeStock ?? null, ok: !!c.ok && !booksMissing, booksMissing,
-      missing: booksMissing ? ['books (P&L figures) for this month have not loaded'] : (c.missing || []), running: !!c.running,
-      revEx: cost === null ? null : b.rev - cost,
-      opexEx: cost === null ? null : b.opex - cost,
+      moduleCost: cost, moduleRev: modRev, modProfit: ok ? modRev - cost : null,
+      taggedRev: rv ? rv.tagged : null, extraRev: rv ? rv.extra : null, extraDocs: rv ? rv.docs : [],
+      purchases: c.purchases ?? null, openStock: c.openStock ?? null, closeStock: c.closeStock ?? null, ok, booksMissing,
+      missing, running: !!c.running,
+      revEx,
+      opexEx,
       expEx: cost === null ? null : b.exp - cost,
+      ebitdaEx: ok ? revEx - opexEx : null,
     };
   });
   const sum = (f) => rows.reduce((s, r) => s + (f(r) || 0), 0);
@@ -128,15 +192,18 @@ export function buildActualYear({ fy, revData, expData, visMo, byMonth }) {
     rev: sum(r => r.rev), exp: sum(r => r.exp), opex: sum(r => r.opex), ebitda: sum(r => r.ebitda),
     fin: sum(r => r.fin), tax: sum(r => r.tax), depn: sum(r => r.depn),
     moduleCost: complete ? sum(r => r.moduleCost) : null,
+    moduleRev: complete ? sum(r => r.moduleRev) : null,
     purchases: complete ? sum(r => r.purchases) : null,
   };
-  total.revEx = complete ? total.rev - total.moduleCost : null;
+  total.modProfit = complete ? total.moduleRev - total.moduleCost : null;
+  total.revEx = complete ? total.rev - total.moduleRev : null;
   total.expEx = complete ? total.exp - total.moduleCost : null;
   total.opexEx = complete ? total.opex - total.moduleCost : null;
+  total.ebitdaEx = complete ? total.revEx - total.opexEx : null;
   const missingMonths = rows.filter(r => !r.ok).map(r => r.label);
   // the whole year shows no revenue and no expenses: the live P&L figures have not reached this browser (nothing should be derived from that)
   const booksEmpty = rows.length > 0 && rows.every(r => r.rev === 0 && r.exp === 0);
-  return { fy, rows, total, complete, missingMonths, months: rows.length, booksEmpty, booksMissingMonths: rows.filter(r => r.booksMissing).map(r => r.label) };
+  return { fy, basis: invoiced ? 'invoiced' : 'cost', rows, total, complete, missingMonths, months: rows.length, booksEmpty, booksMissingMonths: rows.filter(r => r.booksMissing).map(r => r.label) };
 }
 
 export const pct = (a, b) => (b && isFinite(a / b) ? (a / b) * 100 : null);

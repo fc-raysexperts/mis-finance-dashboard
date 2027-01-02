@@ -254,6 +254,17 @@ async function handlePeek(req, res) {
     if (!isCurrentShape(stable)) { entries.push([projectId, null]); missing.push(projectId); return; }
     entries.push([projectId, mergeStableAndRecent(stable, isCurrentShape(recent) ? recent : null)]);
   });
+  // When was this saved? The newest time any project's figures were written (the last nightly / monthly run), and the oldest
+  // "latest write" of any project that has figures - so the tab can say when it was refreshed, and whether some project was left behind.
+  const stamp = (d) => { const t = d && d.refreshed_at ? Date.parse(d.refreshed_at) : NaN; return Number.isFinite(t) ? t : null; };
+  let newestAt = null, oldestAt = null;
+  OB_PROJECT_MAP.forEach(({ projectId }, i) => {
+    const times = [values[i * 2], values[i * 2 + 1]].filter(isCurrentShape).map(stamp).filter(t => t !== null);
+    if (!times.length) return;
+    const latest = Math.max(...times);
+    if (newestAt === null || latest > newestAt) newestAt = latest;
+    if (oldestAt === null || latest < oldestAt) oldestAt = latest;
+  });
   const missingSet = new Set(missing);
   const missingBatches = [];
   const totalBatches = Math.ceil(OB_PROJECT_MAP.length / BATCH_SIZE);
@@ -265,6 +276,8 @@ async function handlePeek(req, res) {
     missing_projects: missing,
     missing_batches: missingBatches,
     total_batches: totalBatches,
+    saved_at: newestAt === null ? null : new Date(newestAt).toISOString(),
+    oldest_at: oldestAt === null ? null : new Date(oldestAt).toISOString(),
   });
 }
 

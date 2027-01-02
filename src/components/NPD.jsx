@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { fmt } from '../utils.js';
+import { FY_CONFIG } from '../data/structure.js';
 import { NPDParkCostChart } from './Charts.jsx';
 import { downloadNPDExcel } from '../npdExcelExport.js';
 import { getNpdMemo, loadNpdSaved, addParkToNpdMemo, isFresh } from '../data/savedTabData.js';
@@ -18,6 +19,14 @@ const CATEGORIES = [
   'Legal & Professional Charges', 'Connectivity Charges', 'Purchase', 'Technical Service',
   'Land Levelling & Survey', 'Rent & Other', 'Retention & Deposits',
 ];
+// Running financial year / calendar month, so the Yearly / Quarterly / Monthly selectors start on "now" and need no edit each April.
+const CUR_FY_NUM = Number(FY_CONFIG[FY_CONFIG.length - 1].id.slice(2));   // 27 now, 28 from 1 April 2027
+const FY_NUMS = FY_CONFIG.map(f => Number(f.id.slice(2)));                // [25, 26, 27, ...]
+const CUR_YEAR = new Date().getFullYear();
+const CUR_MONTH = new Date().getMonth() + 1;
+const CUR_QUARTER = Math.floor(((CUR_MONTH + 8) % 12) / 3) + 1;          // Apr-Jun = Q1 ... Jan-Mar = Q4
+const YEAR_OPTIONS = [];
+for (let y = 2024; y <= CUR_YEAR; y++) YEAR_OPTIONS.push(y);
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // Vertical divider after every 3rd park column — computed from position, not
@@ -124,10 +133,10 @@ function withTransactions(parkData) {
 
 export default function NPD() {
   const [periodType, setPeriodType] = useState('total');
-  const [fy, setFy] = useState(27);
-  const [quarter, setQuarter] = useState(1);
-  const [year, setYear] = useState(2026);
-  const [month, setMonth] = useState(8);
+  const [fy, setFy] = useState(CUR_FY_NUM);
+  const [quarter, setQuarter] = useState(CUR_QUARTER);
+  const [year, setYear] = useState(CUR_YEAR);
+  const [month, setMonth] = useState(CUR_MONTH);
 
   // The saved copy (filled every night) is read in ONE call, or comes straight
   // from memory when App.jsx already read it in the background - so on a normal
@@ -352,13 +361,13 @@ export default function NPD() {
           </select>
           {periodType === 'yearly' && (
             <select className="mo-select" value={fy} onChange={e => setFy(Number(e.target.value))}>
-              {[25, 26, 27].map(y => <option key={y} value={y}>FY{y}</option>)}
+              {FY_NUMS.map(y => <option key={y} value={y}>FY{y}</option>)}
             </select>
           )}
           {periodType === 'quarterly' && (
             <>
               <select className="mo-select" value={fy} onChange={e => setFy(Number(e.target.value))}>
-                {[25, 26, 27].map(y => <option key={y} value={y}>FY{y}</option>)}
+                {FY_NUMS.map(y => <option key={y} value={y}>FY{y}</option>)}
               </select>
               <select className="mo-select" value={quarter} onChange={e => setQuarter(Number(e.target.value))}>
                 {[1, 2, 3, 4].map(q => <option key={q} value={q}>Q{q}</option>)}
@@ -368,7 +377,7 @@ export default function NPD() {
           {periodType === 'monthly' && (
             <>
               <select className="mo-select" value={year} onChange={e => setYear(Number(e.target.value))}>
-                {[2024, 2025, 2026].map(y => <option key={y} value={y}>{y}</option>)}
+                {YEAR_OPTIONS.map(y => <option key={y} value={y}>{y}</option>)}
               </select>
               <select className="mo-select" value={month} onChange={e => setMonth(Number(e.target.value))}>
                 {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}

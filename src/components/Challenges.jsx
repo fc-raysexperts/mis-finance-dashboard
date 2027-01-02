@@ -3,7 +3,7 @@ import { loadInvestorData, DEFAULTS as INV_DEFAULTS } from '../data/investorData
 import { getRevData, getExpData } from '../data/dataService.js';
 import { computeTotals } from '../data/quarterUtils.js';
 import { getFmMemo, loadFmSaved } from '../data/savedTabData.js';
-import { applyAuditedGlance } from '../data/fmCalc.js';
+import { applyAuditedGlance, closedIdxs, collectionsFor } from '../data/fmCalc.js';
 import { mergeList, buildIndicators, SEVERITIES, AS_OF } from '../data/challengesData.js';
 import { useChallengeEdits, newId, SeverityPill, EditBar, SaveMessage } from './challengesShared.jsx';
 
@@ -95,15 +95,17 @@ export default function Challenges() {
   const macro = mergeList('macro', ed.view);
   const mitigants = mergeList('mitigants', ed.view);
 
-  // Live indicators: FY27 figures from the same saved P&L the other tabs use. Worked out on every
-  // render (it is cheap), so they follow the figures as soon as the P&L finishes loading.
+  // Live indicators: FY27 figures from the same saved P&L and Zoho invoices the other tabs use. Only CLOSED months
+  // count (as on the Financial Metrics tab), so a running part-month never distorts a margin or a collection rate.
+  // Worked out on every render (it is cheap), so they follow the figures as soon as they finish loading.
   let indicators;
   try {
     const revD = getRevData('FY27');
     const expD = getExpData('FY27');
-    const all = Array.from({ length: 12 }, (_, i) => i);
-    const ytd = computeTotals(revD.data, expD.data, Object.keys(revD.data), Object.keys(expD.data), all);
-    indicators = buildIndicators(invShown, ytd, Array.isArray(revD.visMo) ? revD.visMo.length : null);
+    const closed = closedIdxs('FY27');
+    const ytd = computeTotals(revD.data, expD.data, Object.keys(revD.data), Object.keys(expD.data), closed);
+    const col27 = collectionsFor(fm?.invoices?.FY27, closed);
+    indicators = buildIndicators(invShown, ytd, closed.length, col27);
   } catch {
     indicators = buildIndicators(invShown, null, null);
   }

@@ -17,17 +17,17 @@ import { prefetchSavedTabs } from './data/savedTabData.js';
 
 // Financial Projections is loaded only when its tab is opened (it carries the whole model as static data).
 const FinancialProjections = lazy(() => import('./components/FinancialProjections.jsx'));
-// Ex-Modules (revenue and expenses without modules, with projections) is loaded only when its tab is opened: it also reads the model file.
+// P&L Ex-Modules (revenue and expenses without modules, with projections; the 2nd tab) is loaded only when its tab is opened: it also reads the model file.
 const ExModules = lazy(() => import('./exmod/ExModules.jsx'));
 
-const TABS = ['P&L Statement', 'Financial Metrics', 'Order Book & Outlook', 'New Park Development', 'More Details', 'Financial Projections', 'Ex-Modules', 'Challenges', 'Mitigants'];
+const TABS = ['P&L Statement', 'P&L Ex-Modules', 'Financial Metrics', 'Order Book & Outlook', 'New Park Development', 'More Details', 'Financial Projections', 'Challenges', 'Mitigants'];
 const PL_TAB = 0;
-const FINANCIAL_METRICS_TAB = 1;
-const OB_TAB = 2;
-const NPD_TAB = 3;
-const MORE_DETAILS_TAB = 4;
-const FP_TAB = 5;
-const EX_MODULES_TAB = 6;
+const EX_MODULES_TAB = 1;
+const FINANCIAL_METRICS_TAB = 2;
+const OB_TAB = 3;
+const NPD_TAB = 4;
+const MORE_DETAILS_TAB = 5;
+const FP_TAB = 6;
 const CHALLENGES_TAB = 7;
 const MITIGANTS_TAB = 8;
 // P&L Statement groups the four P&L views as sub-tabs (same pattern as More Details).
@@ -65,7 +65,8 @@ function ChartIcon() {
 }
 
 export default function App({ firmSwitcher = null }) {   // DOOR: the firm drop-down is passed in by src/firms/Root.jsx (null when App is used on its own)
-  const [curFY, setCurFY]       = useState('FY26');
+  // Opens on the running financial year: FY_CONFIG adds the next FY by itself on 1 April, so its last entry is always "now".
+  const [curFY, setCurFY]       = useState(() => FY_CONFIG[FY_CONFIG.length - 1].id);
   const [curTab, setCurTab]     = useState(0);
   const [plSub, setPlSub]       = useState(0); // P&L Statement sub-tab, 0 = Monthly P&L (default)
   const [moreSub, setMoreSub]   = useState(0); // More Details sub-tab, 0 = Solar Parks (default)
@@ -218,7 +219,7 @@ export default function App({ firmSwitcher = null }) {   // DOOR: the firm drop-
           </Suspense>
         )}
         {curTab === EX_MODULES_TAB && (
-          <Suspense fallback={<div className="fp-loading">Loading Ex-Modules…</div>}>
+          <Suspense fallback={<div className="fp-loading">Loading P&amp;L Ex-Modules…</div>}>
             <ExModules />
           </Suspense>
         )}
